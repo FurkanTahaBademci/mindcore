@@ -6,12 +6,13 @@ import { identityModule } from "./modules/identity/routes.ts";
 import { projectsModule } from "./modules/projects/routes.ts";
 import { memoryModule } from "./modules/memory/routes.ts";
 import { mcpModule } from "./modules/mcp/routes.ts";
+import { embeddingsModule } from "./modules/embeddings/routes.ts";
 
 /**
  * Modül listesi. Her modül kendi rotalarını ve servisini taşır; yeni bir yetenek
  * (ör. dosya sürümleri, sınıflandırma) yeni bir modül olarak buraya eklenir.
  */
-const MODULES = [identityModule, projectsModule, memoryModule, mcpModule];
+const MODULES = [identityModule, projectsModule, memoryModule, mcpModule, embeddingsModule];
 
 export async function buildServer(deps: Deps) {
   const app = Fastify({

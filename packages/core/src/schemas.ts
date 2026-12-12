@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SearchMode as SearchModes } from "./embedding.ts";
 
 /** Hafıza kaydının kimler tarafından görülebileceği. */
 export const Scope = z.enum(["personal", "team", "org"]);
@@ -108,6 +109,8 @@ export const SearchInput = z.object({
   projectId: z.uuid().optional(),
   kinds: z.array(MemoryKind).optional(),
   limit: z.number().int().min(1).max(50).default(10),
+  /** hybrid: kelime + anlamsal (varsayılan); keyword / semantic: yalnızca biri (deney için). */
+  mode: z.enum(SearchModes).default("hybrid"),
 });
 export type SearchInput = z.infer<typeof SearchInput>;
 

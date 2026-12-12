@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import {
+  fuseRankings,
+  type SearchMode,
   assertCanWrite,
   assertOrgMember,
   BadRequest,
@@ -27,6 +29,58 @@ export function memoryService(deps: Deps) {
     const project = await projects.getAccessible(ctx, projectId);
     if (orgId && project.orgId !== orgId) throw new BadRequest("Proje bu organizasyona ait değil");
     return { orgId: project.orgId, projectId };
+  }
+
+  /**
+   * Hibrit arama: kelime (FTS) ve anlamsal (vektör) sıralamalarını RRF ile birleştirir.
+   * Vektör sağlayıcısı yoksa veya hata verirse kelime aramasına düşer.
+   */
+  async function hybridSearch(ctx: AccessContext, input: SearchInput): Promise<{ hits: Hit[]; mode: SearchMode }> {
+    const scope = await resolveScope(ctx, input.orgId, input.projectId);
+    const filter = { ...scope, kinds: input.kinds };
+    const pool = Math.max(input.limit * 2, 20);
+    const embedder = deps.embedder;
+    let mode: SearchMode = embedder ? input.mode : "keyword";
+
+    const keywordP =
+      mode === "semantic" ? Promise.resolve([]) : repo.searchMemories(db, ctx, { ...filter, query: input.query, limit: pool });
+    const semanticP =
+      mode === "keyword" || !embedder
+        ? Promise.resolve([])
+        : embedder
+            .embed([input.query], "query")
+            .then(([embedding]) =>
+              repo.vectorSearch(db, ctx, {
+                ...filter,
+                embedding: embedding!,
+                model: embedder.id,
+                minSimilarity: embedder.minSimilarity,
+                limit: pool,
+              }),
+            )
+            .catch((err) => {
+              deps.onSearchDegraded?.(err);
+              mode = "keyword";
+              return [];
+            });
+    const [keyword, semantic] = await Promise.all([keywordP, semanticP]);
+
+    const similarity = new Map(semantic.map((h) => [h.id, h.similarity]));
+    const fused = fuseRankings({ keyword: keyword.map((h) => h.id), semantic: semantic.map((h) => h.id) }).slice(
+      0,
+      input.limit,
+    );
+    const byId = new Map<string, repo.Memory>(keyword.map((h) => [h.id, h]));
+    const missing = fused.filter((f) => !byId.has(f.id)).map((f) => f.id);
+    for (const m of await repo.getVisibleMemories(db, ctx, missing)) byId.set(m.id, m);
+
+    const hits = fused.flatMap((f) => {
+      const memory = byId.get(f.id);
+      return memory
+        ? [{ ...memory, score: f.score, matchedBy: f.sources, similarity: similarity.get(f.id) ?? null }]
+        : [];
+    });
+    return { hits, mode };
   }
 
   return {
@@ -76,12 +130,12 @@ export function memoryService(deps: Deps) {
       });
 
       const result = await repo.insertMemories(db, rows);
+      if (result.inserted.length > 0) deps.onMemoriesAdded?.();
       return { sessionId, inserted: result.inserted.length, skipped: result.skipped, redactions, ids: result.inserted };
     },
 
     async search(ctx: AccessContext, input: SearchInput) {
-      const scope = await resolveScope(ctx, input.orgId, input.projectId);
-      const hits = await repo.searchMemories(db, ctx, { ...input, ...scope });
+      const { hits } = await hybridSearch(ctx, input);
       return hits.map((h) => ({
         id: h.id,
         kind: h.kind,
@@ -92,7 +146,9 @@ export function memoryService(deps: Deps) {
         platform: h.sourcePlatform,
         occurredAt: h.occurredAt,
         tokenCount: h.tokenCount,
-        rank: h.rank,
+        score: h.score,
+        matchedBy: h.matchedBy,
+        similarity: h.similarity,
         snippet: h.content.slice(0, 280),
       }));
     },
@@ -105,7 +161,7 @@ export function memoryService(deps: Deps) {
       const started = performance.now();
       const budget = input.tokenBudget ?? config.defaultTokenBudget;
       const scope = await resolveScope(ctx, input.orgId, input.projectId);
-      const hits = await repo.searchMemories(db, ctx, { ...input, ...scope });
+      const { hits, mode } = await hybridSearch(ctx, input);
       const packed = packContext(hits, budget);
       const projectTokens = await repo.sumVisibleTokens(db, ctx, scope);
       const usage = {
@@ -122,11 +178,12 @@ export function memoryService(deps: Deps) {
         orgId: scope.orgId ?? null,
         projectId: scope.projectId ?? null,
         channel,
+        mode,
         query: input.query,
         latencyMs: Math.round(performance.now() - started),
         ...usage,
       });
-      return { context: packed.text, ids: packed.includedIds, usage };
+      return { context: packed.text, ids: packed.includedIds, mode, usage };
     },
 
     async get(ctx: AccessContext, id: string) {
@@ -149,5 +206,7 @@ export function memoryService(deps: Deps) {
     stats: (ctx: AccessContext) => repo.retrievalStats(db, ctx.userId),
   };
 }
+
+type Hit = repo.Memory & { score: number; matchedBy: string[]; similarity: number | null };
 
 export type MemoryService = ReturnType<typeof memoryService>;

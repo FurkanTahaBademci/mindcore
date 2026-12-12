@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { BadRequest, MemoryKind, Scope, type AccessContext } from "@mindcore/core";
+import { BadRequest, MemoryKind, Scope, SearchMode, type AccessContext } from "@mindcore/core";
 import type { Deps } from "../../deps.ts";
 import { memoryService } from "../memory/service.ts";
 import { projectsService } from "../projects/service.ts";
@@ -38,7 +38,7 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
       },
     },
     async (args) => {
-      const res = await memory.context(ctx, { ...args, limit: 20 }, "mcp");
+      const res = await memory.context(ctx, { ...args, limit: 20, mode: "hybrid" }, "mcp");
       return {
         content: [
           { type: "text", text: res.context || "İlgili kayıt bulunamadı." },
@@ -52,15 +52,17 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
     "search_memory",
     {
       title: "Hafızada ara",
-      description: "Hafızada arar ve kısa özetler döndürür. Tam içerik için get_memory kullanın.",
+      description: "Hafızada anlamca ve kelimeyle arar, kısa özetler döndürür. Tam içerik için get_memory kullanın.",
       inputSchema: {
         query: z.string().min(1),
         projectId: z.uuid().optional(),
         kinds: z.array(MemoryKind).optional(),
         limit: z.number().int().min(1).max(50).optional(),
+        mode: z.enum(SearchMode).optional().describe("hybrid (varsayılan), keyword veya semantic"),
       },
     },
-    async (args) => json(await memory.search(ctx, { ...args, limit: args.limit ?? 10 })),
+    async (args) =>
+      json(await memory.search(ctx, { ...args, limit: args.limit ?? 10, mode: args.mode ?? "hybrid" })),
   );
 
   server.registerTool(

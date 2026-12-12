@@ -14,11 +14,44 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { createPool, createUser, insertApiKey, migrate, type Db } from "@mindcore/db";
 import { startLiteServer } from "../../../packages/db/src/lite-server.ts";
+import type { Embedder } from "@mindcore/core";
 import { generateApiKey } from "./lib/api-keys.ts";
 import { buildServer } from "./server.ts";
+import { EmbeddingWorker } from "./modules/embeddings/worker.ts";
+
+/**
+ * Deterministik test modeli. İlk boyutlar kavram gruplarıdır: gerçek bir model gibi
+ * farklı kelimelerle yazılmış aynı kavramı eşleştirir ("veritabanı" ~ "PostgreSQL").
+ * Kalan 64 boyut kelimelerin özetidir (zayıf sinyal), böylece kavramsız metinler
+ * birbirinin aynısı olmaz.
+ */
+const HASH_DIMS = 64;
+const wordDim = (w: string) => [...w].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % HASH_DIMS;
+const CONCEPTS = [
+  ["veritabanı", "database", "postgresql", "postgres", "sql"],
+  ["kimlik", "auth", "login", "giriş", "anahtar"],
+  ["renk", "color", "css", "tasarım", "arayüz"],
+  ["yayın", "deploy", "kubernetes", "sunucu"],
+];
+let failEmbeddings = false;
+const testEmbedder: Embedder = {
+  id: "test:concepts",
+  minSimilarity: 0.5,
+  async embed(texts) {
+    if (failEmbeddings) throw new Error("sağlayıcı erişilemiyor");
+    return texts.map((t) => {
+      const lower = t.toLocaleLowerCase("tr");
+      const v = [...CONCEPTS.map((words) => words.filter((w) => lower.includes(w)).length), ...Array(HASH_DIMS).fill(0)];
+      for (const word of lower.split(/[^\p{L}\p{N}]+/u).filter(Boolean)) v[CONCEPTS.length + wordDim(word)] += 0.25;
+      const len = Math.hypot(...v) || 1;
+      return v.map((x) => x / len);
+    });
+  },
+};
 
 let db: Db;
 let app: FastifyInstance;
+let worker: EmbeddingWorker;
 let stopLite: (() => Promise<void>) | undefined;
 
 const keys: Record<"ali" | "ayse" | "mehmet", string> = { ali: "", ayse: "", mehmet: "" };
@@ -66,9 +99,20 @@ before(async () => {
   }
   db = createPool(url, 1);
   await migrate(db, () => {});
+  const silent = { info() {}, warn() {}, error() {} };
+  worker = new EmbeddingWorker(db, testEmbedder, silent, { batchSize: 3 });
   app = await buildServer({
     db,
-    config: { host: "127.0.0.1", port: 0, logLevel: "silent", databaseUrl: url, defaultTokenBudget: 2000 },
+    config: {
+      host: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+      databaseUrl: url,
+      defaultTokenBudget: 2000,
+      embedding: { provider: "none", model: "test", baseUrl: "", worker: true },
+    },
+    embedder: testEmbedder,
+    onMemoriesAdded: () => worker.kick(),
   });
   await newUser("ali");
   await newUser("ayse");
@@ -76,6 +120,7 @@ before(async () => {
 });
 
 after(async () => {
+  await worker?.stop();
   await app?.close();
   await db?.end();
   await stopLite?.();
@@ -227,6 +272,102 @@ describe("hafıza", () => {
     assert.equal((await call("ayse", "DELETE", `/v1/memories/${hit.id}`)).status, 404);
     assert.equal((await call("ali", "DELETE", `/v1/memories/${hit.id}`)).status, 204);
     assert.equal((await call("ayse", "POST", "/v1/memories/search", { query: "standardı" })).body.length, 0);
+  });
+});
+
+describe("anlamsal arama", () => {
+  test("işçi kayıtları vektörleştirir", async () => {
+    await worker.idle();
+    const status = await call("ali", "GET", "/v1/embeddings/status");
+    assert.equal(status.body.enabled, true);
+    assert.equal(status.body.pending, 0, JSON.stringify(status.body));
+    assert.equal(status.body.failed, 0);
+    assert.ok(status.body.done > 0);
+  });
+
+  test("kelime eşleşmesi olmayan kaydı anlamca bulur", async () => {
+    await call("ali", "POST", "/v1/memories/batch", {
+      orgId: ids.org,
+      projectId: ids.project,
+      platform: "api",
+      items: [
+        { kind: "decision", scope: "org", title: "Depolama", content: "Postgres kullanmaya karar verdik, pgvector eklentisiyle" },
+        { kind: "note", scope: "org", title: "Tema", content: "Arayüz renk paleti koyu mavi" },
+      ],
+    });
+    await worker.idle();
+
+    const query = { query: "hangi database", projectId: ids.project };
+    const keyword = await call("ayse", "POST", "/v1/memories/search", { ...query, mode: "keyword" });
+    assert.equal(keyword.body.length, 0, "kelime araması bulmamalı");
+
+    const hybrid = await call("ayse", "POST", "/v1/memories/search", query);
+    assert.equal(hybrid.status, 200);
+    const depolama = hybrid.body.find((h: { title: string }) => h.title === "Depolama");
+    assert.ok(depolama, JSON.stringify(hybrid.body));
+    assert.deepEqual(depolama.matchedBy, ["semantic"]);
+    assert.ok(depolama.similarity > 0.5);
+    // Bulunan her şey veritabanıyla ilgili olmalı
+    for (const h of hybrid.body) assert.match(`${h.title} ${h.snippet}`, /postgres|veritabanı|sql/i);
+    // Eşik: alakasız "Tema" kaydı gelmez
+    assert.ok(!hybrid.body.some((h: { title: string }) => h.title === "Tema"));
+  });
+
+  test("iki aramada da eşleşen kayıt öne çıkar", async () => {
+    const res = await call("ayse", "POST", "/v1/memories/search", { query: "pgvector veritabanı" });
+    assert.deepEqual(res.body[0].matchedBy, ["keyword", "semantic"]);
+  });
+
+  test("anlamsal arama da görünürlük kurallarına uyar", async () => {
+    // Ali'nin kişisel "redis önbellek" kaydı veritabanı kavramı taşımıyor; kişisel veritabanı kaydı ekle
+    await call("ali", "POST", "/v1/memories/batch", {
+      orgId: ids.org,
+      platform: "api",
+      items: [{ kind: "note", scope: "personal", title: "Gizli", content: "kişisel postgresql şifre notu" }],
+    });
+    await worker.idle();
+    const ayse = await call("ayse", "POST", "/v1/memories/search", { query: "database", mode: "semantic", limit: 50 });
+    assert.ok(!ayse.body.some((h: { title: string }) => h.title === "Gizli"));
+    const mehmet = await call("mehmet", "POST", "/v1/memories/search", { query: "database", mode: "semantic" });
+    assert.deepEqual(mehmet.body, []);
+    const ali = await call("ali", "POST", "/v1/memories/search", { query: "database", mode: "semantic", limit: 50 });
+    assert.ok(ali.body.some((h: { title: string }) => h.title === "Gizli"));
+  });
+
+  test("sağlayıcı hata verirse arama kelimeye düşer, işçi sonra tekrar dener", async () => {
+    failEmbeddings = true;
+    try {
+      const res = await call("ayse", "POST", "/v1/context", { query: "pgvector" });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.mode, "keyword");
+      assert.ok(res.body.context.includes("pgvector"));
+
+      await call("ali", "POST", "/v1/memories/batch", {
+        orgId: ids.org,
+        platform: "api",
+        items: [{ kind: "note", scope: "personal", content: "kubernetes deploy notu" }],
+      });
+      await worker.idle();
+      const status = await call("ali", "GET", "/v1/embeddings/status");
+      assert.equal(status.body.failed, 1);
+    } finally {
+      failEmbeddings = false;
+    }
+    // Geri çekilme süresi dolmuş gibi yap
+    await db.query("UPDATE embedding_state SET updated_at = now() - interval '1 hour' WHERE error IS NOT NULL");
+    worker.kick();
+    await worker.idle();
+    const status = await call("ali", "GET", "/v1/embeddings/status");
+    assert.equal(status.body.failed, 0);
+    assert.equal(status.body.pending, 0);
+  });
+
+  test("bağlam isteği arama modunu ölçüm tablosuna yazar", async () => {
+    const res = await call("ayse", "POST", "/v1/context", { query: "hangi database" });
+    assert.equal(res.body.mode, "hybrid");
+    assert.ok(res.body.context.includes("Postgres"));
+    const { rows } = await db.query("SELECT mode FROM retrieval_logs ORDER BY created_at DESC LIMIT 1");
+    assert.equal(rows[0].mode, "hybrid");
   });
 });
 

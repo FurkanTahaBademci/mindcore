@@ -5,6 +5,7 @@ export interface RetrievalLog {
   orgId: string | null;
   projectId: string | null;
   channel: "api" | "mcp";
+  mode: string;
   query: string;
   tokenBudget: number;
   candidateCount: number;
@@ -18,11 +19,11 @@ export interface RetrievalLog {
 export async function insertRetrievalLog(db: Db, l: RetrievalLog): Promise<void> {
   await db.query(
     `INSERT INTO retrieval_logs(user_id, org_id, project_id, channel, query, token_budget,
-       candidate_count, candidate_tokens, returned_count, returned_tokens, project_tokens, latency_ms)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+       candidate_count, candidate_tokens, returned_count, returned_tokens, project_tokens, latency_ms, mode)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [
       l.userId, l.orgId, l.projectId, l.channel, l.query, l.tokenBudget,
-      l.candidateCount, l.candidateTokens, l.returnedCount, l.returnedTokens, l.projectTokens, l.latencyMs,
+      l.candidateCount, l.candidateTokens, l.returnedCount, l.returnedTokens, l.projectTokens, l.latencyMs, l.mode,
     ],
   );
 }

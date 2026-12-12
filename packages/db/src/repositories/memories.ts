@@ -41,11 +41,11 @@ export interface NewMemory {
   occurredAt: Date | null;
 }
 
-const COLUMNS = `m.id, m.org_id, m.owner_user_id, m.project_id, m.team_id, m.session_id, m.scope, m.kind,
+export const MEMORY_COLUMNS = `m.id, m.org_id, m.owner_user_id, m.project_id, m.team_id, m.session_id, m.scope, m.kind,
   m.source_platform, m.title, m.content, m.file_path, m.tags, m.metadata, m.token_count,
   m.occurred_at, m.created_at`;
 
-const map = (r: any): Memory => ({
+export const mapMemory = (r: any): Memory => ({
   id: r.id,
   orgId: r.org_id,
   ownerUserId: r.owner_user_id,
@@ -70,12 +70,12 @@ const map = (r: any): Memory => ({
  * personal: yalnızca sahibi; team: takım üyeleri; org: org üyeleri.
  * Parametreler $1 = userId, $2 = orgIds, $3 = teamIds olarak beklenir.
  */
-const VISIBLE = `m.deleted_at IS NULL AND m.org_id = ANY($2::uuid[]) AND (
+export const VISIBLE = `m.deleted_at IS NULL AND m.org_id = ANY($2::uuid[]) AND (
     (m.scope = 'personal' AND m.owner_user_id = $1)
  OR (m.scope = 'team' AND m.team_id = ANY($3::uuid[]))
  OR  m.scope = 'org')`;
 
-function visibilityParams(ctx: AccessContext, orgId?: string): unknown[] {
+export function visibilityParams(ctx: AccessContext, orgId?: string): unknown[] {
   const orgIds = orgId ? (ctx.orgs.has(orgId) ? [orgId] : []) : [...ctx.orgs.keys()];
   return [ctx.userId, orgIds, [...ctx.teams.keys()]];
 }
@@ -143,10 +143,20 @@ export async function insertMemories(db: Db, items: NewMemory[]): Promise<{ inse
 
 export async function getVisibleMemory(db: Db, ctx: AccessContext, id: string): Promise<Memory | null> {
   const { rows } = await db.query(
-    `SELECT ${COLUMNS} FROM memories m WHERE m.id = $4 AND ${VISIBLE}`,
+    `SELECT ${MEMORY_COLUMNS} FROM memories m WHERE m.id = $4 AND ${VISIBLE}`,
     [...visibilityParams(ctx), id],
   );
-  return rows[0] ? map(rows[0]) : null;
+  return rows[0] ? mapMemory(rows[0]) : null;
+}
+
+/** Verilen id'lerden kullanıcının görebildiklerini döndürür (sıra korunmaz). */
+export async function getVisibleMemories(db: Db, ctx: AccessContext, ids: string[]): Promise<Memory[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await db.query(
+    `SELECT ${MEMORY_COLUMNS} FROM memories m WHERE m.id = ANY($4::uuid[]) AND ${VISIBLE}`,
+    [...visibilityParams(ctx), ids],
+  );
+  return rows.map(mapMemory);
 }
 
 export interface SearchOptions {
@@ -168,7 +178,7 @@ export interface SearchHit extends Memory {
 export async function searchMemories(db: Db, ctx: AccessContext, opts: SearchOptions): Promise<SearchHit[]> {
   const { rows } = await db.query(
     `WITH q AS (SELECT websearch_to_tsquery('simple', $4) AS tsq)
-     SELECT ${COLUMNS},
+     SELECT ${MEMORY_COLUMNS},
             ts_rank_cd(m.tsv, q.tsq) *
             (1.0 / (1.0 + EXTRACT(EPOCH FROM (now() - m.occurred_at)) / 2592000.0)) AS rank
        FROM memories m, q
@@ -180,7 +190,7 @@ export async function searchMemories(db: Db, ctx: AccessContext, opts: SearchOpt
       LIMIT $7`,
     [...visibilityParams(ctx, opts.orgId), opts.query, opts.projectId ?? null, opts.kinds ?? null, opts.limit],
   );
-  return rows.map((r) => ({ ...map(r), rank: Number(r.rank) }));
+  return rows.map((r) => ({ ...mapMemory(r), rank: Number(r.rank) }));
 }
 
 /** Projedeki, kullanıcının görebildiği tüm hafızanın toplam tokenı (ölçüm tabanı). */
@@ -203,12 +213,12 @@ export async function listRecentMemories(
   opts: { orgId?: string; projectId?: string; limit: number },
 ): Promise<Memory[]> {
   const { rows } = await db.query(
-    `SELECT ${COLUMNS} FROM memories m
+    `SELECT ${MEMORY_COLUMNS} FROM memories m
       WHERE ${VISIBLE} AND ($4::uuid IS NULL OR m.project_id = $4)
       ORDER BY m.occurred_at DESC LIMIT $5`,
     [...visibilityParams(ctx, opts.orgId), opts.projectId ?? null, opts.limit],
   );
-  return rows.map(map);
+  return rows.map(mapMemory);
 }
 
 /** Yalnızca kaydın sahibi silebilir (yumuşak silme). */

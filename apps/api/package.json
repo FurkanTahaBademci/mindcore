@@ -9,6 +9,7 @@
     "admin": "tsx --env-file-if-exists=../../.env src/cli/admin.ts"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@mindcore/core": "*",
     "@mindcore/db": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
