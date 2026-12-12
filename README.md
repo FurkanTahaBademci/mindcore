@@ -8,7 +8,7 @@ Mimari, çok kullanıcılı model ve yol haritası: [docs/ARCHITECTURE.md](docs/
 
 ## Hızlı başlangıç
 
-Gereksinimler: Node.js 22+, Docker.
+Gereksinimler: Node.js 22+ ve Docker (ya da Docker olmadan gömülü PGlite, aşağıda).
 
 ```bash
 npm install
@@ -42,6 +42,16 @@ curl -s localhost:8787/v1/context -H "authorization: Bearer $KEY" \
   -d '{"query":"veritabanı","tokenBudget":500}'
 ```
 
+### Docker olmadan (PGlite)
+
+```bash
+npm run db:lite       # gömülü PostgreSQL, 127.0.0.1:5432, veri .pglite/ içinde
+# .env içinde: DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres
+#              PG_POOL_MAX=1
+```
+
+Yalnızca geliştirme içindir; tek bir Postgres oturumu paylaşılır.
+
 ## Yapay zekâ araçlarına bağlama
 
 MCP uç noktası: `http://localhost:8787/mcp` + `Authorization: Bearer <anahtar>`.
@@ -54,5 +64,5 @@ platformlar: [plugins/README.md](plugins/README.md).
 |---|---|
 | `npm run dev` | API'yi izleme modunda başlatır |
 | `npm run typecheck` | Tüm paketlerde tip denetimi |
-| `npm test` | Birim testleri |
+| `npm test` | Birim + entegrasyon testleri (Docker gerekmez; `TEST_DATABASE_URL` verilirse gerçek Postgres kullanılır) |
 | `npm run admin -- create-user/create-key` | Kullanıcı ve anahtar yönetimi |

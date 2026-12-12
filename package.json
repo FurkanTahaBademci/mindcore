@@ -14,12 +14,15 @@
     "db:migrate": "npm run migrate -w @mindcore/db",
     "admin": "npm run admin -w @mindcore/api --",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx --test \"packages/**/*.test.ts\" \"apps/**/*.test.ts\""
+    "test": "tsx --test \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "db:lite": "npm run lite -w @mindcore/db"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",

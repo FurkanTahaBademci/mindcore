@@ -1,0 +1,317 @@
+/**
+ * Uçtan uca entegrasyon testi: gerçek PostgreSQL şeması + API + MCP + Claude Code kancası.
+ *
+ * TEST_DATABASE_URL verilirse o veritabanı kullanılır (boş bir veritabanı olmalı);
+ * verilmezse bellek içi PGlite başlatılır (Docker gerekmez).
+ */
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FastifyInstance } from "fastify";
+import { createPool, createUser, insertApiKey, migrate, type Db } from "@mindcore/db";
+import { startLiteServer } from "../../../packages/db/src/lite-server.ts";
+import { generateApiKey } from "./lib/api-keys.ts";
+import { buildServer } from "./server.ts";
+
+let db: Db;
+let app: FastifyInstance;
+let stopLite: (() => Promise<void>) | undefined;
+
+const keys: Record<"ali" | "ayse" | "mehmet", string> = { ali: "", ayse: "", mehmet: "" };
+const ids: Record<string, string> = {};
+
+async function call(who: keyof typeof keys | null, method: "GET" | "POST" | "DELETE", url: string, body?: unknown) {
+  const res = await app.inject({
+    method,
+    url,
+    headers: who ? { authorization: `Bearer ${keys[who]}` } : {},
+    ...(body !== undefined ? { payload: body as object } : {}),
+  });
+  return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : undefined };
+}
+
+async function mcp(who: keyof typeof keys, method: string, params: unknown) {
+  const res = await app.inject({
+    method: "POST",
+    url: "/mcp",
+    headers: {
+      authorization: `Bearer ${keys[who]}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    payload: { jsonrpc: "2.0", id: 1, method, params },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  return JSON.parse(res.body);
+}
+
+async function newUser(name: "ali" | "ayse" | "mehmet") {
+  const user = await createUser(db, `${name}@ornek.com`, name);
+  const key = generateApiKey();
+  await insertApiKey(db, user.id, "test", key.prefix, key.hash);
+  keys[name] = key.plaintext;
+  ids[name] = user.id;
+}
+
+before(async () => {
+  let url = process.env.TEST_DATABASE_URL;
+  if (!url) {
+    const lite = await startLiteServer({ port: 55000 + Math.floor(Math.random() * 5000) });
+    url = lite.url;
+    stopLite = lite.stop;
+  }
+  db = createPool(url, 1);
+  await migrate(db, () => {});
+  app = await buildServer({
+    db,
+    config: { host: "127.0.0.1", port: 0, logLevel: "silent", databaseUrl: url, defaultTokenBudget: 2000 },
+  });
+  await newUser("ali");
+  await newUser("ayse");
+  await newUser("mehmet");
+});
+
+after(async () => {
+  await app?.close();
+  await db?.end();
+  await stopLite?.();
+});
+
+describe("kimlik ve çok kullanıcılı yapı", () => {
+  test("anahtarsız istek 401", async () => {
+    assert.equal((await call(null, "GET", "/v1/me")).status, 401);
+    const bad = await app.inject({ method: "GET", url: "/v1/me", headers: { authorization: "Bearer mc_yanlis" } });
+    assert.equal(bad.statusCode, 401);
+  });
+
+  test("org, üye, ekip ve proje kurulumu", async () => {
+    const org = await call("ali", "POST", "/v1/orgs", { name: "Acme", slug: "acme" });
+    assert.equal(org.status, 201);
+    ids.org = org.body.id;
+
+    // Aynı slug ikinci kez → 409
+    assert.equal((await call("ali", "POST", "/v1/orgs", { name: "X", slug: "acme" })).status, 409);
+
+    // Üye olmayan Mehmet üye ekleyemez
+    assert.equal(
+      (await call("mehmet", "POST", `/v1/orgs/${ids.org}/members`, { email: "mehmet@ornek.com" })).status,
+      403,
+    );
+    assert.equal((await call("ali", "POST", `/v1/orgs/${ids.org}/members`, { email: "ayse@ornek.com" })).status, 200);
+
+    // Sıradan üye (Ayşe) ekip oluşturamaz
+    assert.equal((await call("ayse", "POST", "/v1/teams", { orgId: ids.org, name: "Backend" })).status, 403);
+    const team = await call("ali", "POST", "/v1/teams", { orgId: ids.org, name: "Backend" });
+    assert.equal(team.status, 201);
+    ids.team = team.body.id;
+    assert.equal(
+      (await call("ali", "POST", `/v1/teams/${ids.team}/members`, { userId: ids.ayse })).status,
+      200,
+    );
+    // Org üyesi olmayan kişi ekibe eklenemez
+    assert.equal(
+      (await call("ali", "POST", `/v1/teams/${ids.team}/members`, { userId: ids.mehmet })).status,
+      400,
+    );
+
+    const project = await call("ali", "POST", "/v1/projects", {
+      orgId: ids.org,
+      teamId: ids.team,
+      name: "Mindcore",
+      slug: "mindcore",
+    });
+    assert.equal(project.status, 201);
+    ids.project = project.body.id;
+
+    const me = await call("ayse", "GET", "/v1/me");
+    assert.equal(me.body.orgs.length, 1);
+    assert.equal(me.body.teams[0].id, ids.team);
+
+    // Mehmet projeyi göremez (varlığı da açığa çıkmaz)
+    assert.equal((await call("mehmet", "GET", `/v1/projects/${ids.project}`)).status, 404);
+  });
+});
+
+describe("hafıza", () => {
+  test("kayıt: kapsamlar, maskeleme, tekilleştirme", async () => {
+    const batch = {
+      orgId: ids.org,
+      projectId: ids.project,
+      platform: "claude-code",
+      session: { externalId: "sess-1" },
+      items: [
+        { kind: "decision", scope: "personal", title: "Kişisel not", content: "Ali kendi deneyi: redis önbellek fikri", sourceRef: "m1" },
+        { kind: "decision", scope: "team", title: "Veritabanı kararı", content: "Ekip kararı: PostgreSQL ve pgvector kullanılacak", sourceRef: "m2" },
+        { kind: "note", scope: "org", title: "Kodlama standardı", content: "Org standardı: TypeScript strict mod, veritabanı erişimi repository katmanından", sourceRef: "m3" },
+        { kind: "code", scope: "personal", content: "const key = 'sk-ant-abcdefghijklmnopqrstuvwxyz0123456789'; // veritabanı", sourceRef: "m4" },
+      ],
+    };
+    const res = await call("ali", "POST", "/v1/memories/batch", batch);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.inserted, 4);
+    assert.equal(res.body.redactions, 1);
+
+    // Aynı kaynak tekrar gönderilince yazılmaz
+    const again = await call("ali", "POST", "/v1/memories/batch", batch);
+    assert.equal(again.body.inserted, 0);
+    assert.equal(again.body.skipped, 4);
+
+    // Ekip kapsamına teamId verilmezse projenin ekibi kullanıldı
+    const team = await call("ali", "POST", "/v1/memories/search", { query: "pgvector" });
+    assert.equal(team.body[0].scope, "team");
+
+    // Gizli anahtar maskelenmiş saklandı
+    const code = await call("ali", "POST", "/v1/memories/search", { query: "const", kinds: ["code"] });
+    assert.equal(code.body.length, 1);
+    const full = await call("ali", "GET", `/v1/memories/${code.body[0].id}`);
+    assert.ok(full.body.content.includes("[REDACTED:api-key]"));
+    assert.ok(!full.body.content.includes("abcdefghijklmnop"));
+  });
+
+  test("görünürlük: kişisel / ekip / org", async () => {
+    const titles = async (who: "ali" | "ayse" | "mehmet") =>
+      (await call(who, "POST", "/v1/memories/search", { query: "veritabanı OR redis OR standardı" })).body
+        .map((h: { title: string | null; scope: string }) => h.scope)
+        .sort();
+
+    assert.deepEqual(await titles("ali"), ["org", "personal", "personal", "team"]);
+    assert.deepEqual(await titles("ayse"), ["org", "team"]);
+    assert.deepEqual(await titles("mehmet"), []);
+
+    // Mehmet org filtresiyle arayamaz, kaydı id ile de okuyamaz
+    assert.equal((await call("mehmet", "POST", "/v1/memories/search", { query: "x", orgId: ids.org })).status, 403);
+    const aliHits = (await call("ali", "POST", "/v1/memories/search", { query: "redis" })).body;
+    assert.equal((await call("ayse", "GET", `/v1/memories/${aliHits[0].id}`)).status, 404);
+    assert.equal((await call("mehmet", "GET", `/v1/memories/${aliHits[0].id}`)).status, 404);
+  });
+
+  test("ekip kaydı yazma yetkisi", async () => {
+    const res = await call("mehmet", "POST", "/v1/memories/batch", {
+      orgId: ids.org,
+      platform: "api",
+      items: [{ kind: "note", scope: "team", teamId: ids.team, content: "izinsiz" }],
+    });
+    assert.equal(res.status, 403);
+  });
+
+  test("bağlam: token bütçesi ve ölçüm kaydı", async () => {
+    // Bütçeyi zorlamak için uzun kayıtlar
+    await call("ali", "POST", "/v1/memories/batch", {
+      orgId: ids.org,
+      projectId: ids.project,
+      platform: "api",
+      items: Array.from({ length: 5 }, (_, i) => ({
+        kind: "conversation",
+        scope: "org",
+        title: `Uzun konuşma ${i}`,
+        content: `mimari tartışması ${i} ` + "detay ".repeat(800),
+      })),
+    });
+    const ctx = await call("ayse", "POST", "/v1/context", { query: "mimari", projectId: ids.project, tokenBudget: 500 });
+    assert.equal(ctx.status, 200);
+    assert.ok(ctx.body.usage.returnedTokens <= 510, JSON.stringify(ctx.body.usage));
+    assert.ok(ctx.body.usage.candidateTokens > ctx.body.usage.returnedTokens);
+    assert.ok(ctx.body.usage.projectTokens >= ctx.body.usage.candidateTokens);
+    assert.ok(ctx.body.context.includes("mimari"));
+
+    const stats = await call("ayse", "GET", "/v1/stats/retrieval");
+    assert.equal(stats.body.requests, 1);
+  });
+
+  test("silme yalnızca sahibine açık", async () => {
+    const hit = (await call("ali", "POST", "/v1/memories/search", { query: "standardı" })).body[0];
+    assert.equal((await call("ayse", "DELETE", `/v1/memories/${hit.id}`)).status, 404);
+    assert.equal((await call("ali", "DELETE", `/v1/memories/${hit.id}`)).status, 204);
+    assert.equal((await call("ayse", "POST", "/v1/memories/search", { query: "standardı" })).body.length, 0);
+  });
+});
+
+describe("MCP", () => {
+  test("initialize, araç listesi ve çağrılar", async () => {
+    const init = await mcp("ayse", "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    assert.equal(init.result.serverInfo.name, "mindcore");
+
+    const tools = await mcp("ayse", "tools/list", {});
+    const names = tools.result.tools.map((t: { name: string }) => t.name).sort();
+    assert.deepEqual(names, ["get_context", "get_memory", "list_projects", "save_memory", "search_memory"]);
+
+    const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector" } });
+    assert.ok(ctx.result.content[0].text.includes("PostgreSQL"), JSON.stringify(ctx));
+
+    // Ayşe'nin tek org'u var → orgId vermeden kaydedebilir
+    const saved = await mcp("ayse", "tools/call", {
+      name: "save_memory",
+      arguments: { kind: "decision", title: "MCP kaydı", content: "Fastify seçildi, hafif ve hızlı" },
+    });
+    assert.ok(!saved.result.isError, JSON.stringify(saved));
+    assert.equal(JSON.parse(saved.result.content[0].text).saved.length, 1);
+
+    // Ali bu kişisel kaydı göremez
+    const aliSearch = await mcp("ali", "tools/call", { name: "search_memory", arguments: { query: "Fastify" } });
+    assert.deepEqual(JSON.parse(aliSearch.result.content[0].text), []);
+  });
+});
+
+describe("Claude Code kancası", () => {
+  test("izin dosyası varsa transcript'i gönderir, yoksa göndermez", async () => {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const dir = await mkdtemp(join(tmpdir(), "mindcore-hook-"));
+    const script = fileURLToPath(new URL("../../../plugins/claude-code/scripts/capture.mjs", import.meta.url));
+
+    const transcript = join(dir, "t.jsonl");
+    await writeFile(
+      transcript,
+      [
+        { type: "user", uuid: "u1", timestamp: "2026-12-12T10:00:00Z", message: { role: "user", content: "kancatesti nasıl çalışır?" } },
+        { type: "assistant", uuid: "a1", timestamp: "2026-12-12T10:00:05Z", message: { role: "assistant", content: [{ type: "thinking", thinking: "gizli" }, { type: "text", text: "kancatesti yanıtı" }] } },
+        { type: "user", uuid: "u2", message: { role: "user", content: [{ type: "tool_result", content: "araç çıktısı" }] } },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join("\n"),
+    );
+
+    const runHook = (cwd: string) =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, [script], {
+          env: { ...process.env, MINDCORE_API_URL: `http://127.0.0.1:${port}`, MINDCORE_API_KEY: keys.ali, USERPROFILE: dir, HOME: dir },
+        });
+        let err = "";
+        child.stderr.on("data", (d) => (err += d));
+        child.on("close", () => resolve(err));
+        child.stdin.end(JSON.stringify({ session_id: "cc-1", transcript_path: transcript, cwd }));
+      });
+    const count = async () =>
+      (await call("ali", "POST", "/v1/memories/search", { query: "kancatesti" })).body.length as number;
+
+    try {
+      // .mindcore.json yok → hiçbir şey gönderilmez
+      const projectDir = join(dir, "proje");
+      await (await import("node:fs/promises")).mkdir(projectDir);
+      assert.equal(await runHook(projectDir), "");
+      assert.equal(await count(), 0);
+
+      await writeFile(
+        join(projectDir, ".mindcore.json"),
+        JSON.stringify({ orgId: ids.org, projectId: ids.project, capture: "auto" }),
+      );
+      assert.equal(await runHook(projectDir), "");
+      assert.equal(await count(), 2); // kullanıcı + asistan metni; araç çıktısı ve düşünme yok
+
+      // İkinci çalıştırma kaldığı yerden devam eder, tekrar yazmaz
+      await runHook(projectDir);
+      assert.equal(await count(), 2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -7,7 +7,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts"
+    "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts",
+    "lite": "tsx src/lite-cli.ts"
   },
   "dependencies": {
     "@mindcore/core": "*",

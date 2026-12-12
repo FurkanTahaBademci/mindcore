@@ -116,7 +116,7 @@ sorusu bu tablodan ölçülecektir.
 - [x] MCP uç noktası (HTTP) ve 5 araç
 - [x] Claude Code eklentisi (MCP + opt-in kayıt kancası)
 - [x] Ölçüm tablosu (`retrieval_logs`)
-- [ ] Entegrasyon testleri (gerçek Postgres ile)
+- [x] Entegrasyon testleri (çok kullanıcılı yetki, MCP, Claude Code kancası; PGlite veya gerçek Postgres)
 - [ ] İlk kullanıcı testi: tek kullanıcı, iki platform (Claude Code + Cursor MCP)
 
 ### Faz 2 — Arama kalitesi ve çoklu platform
@@ -142,3 +142,7 @@ sorusu bu tablodan ölçülecektir.
   arama bu açığı kapatacak; gerekirse `pg_trgm` eklenebilir.
 - Üye ekleme yalnızca kayıtlı kullanıcılar için; kullanıcılar şimdilik `admin` CLI ile açılır.
 - Kayıt kancası araç çağrılarını ve dosya değişikliklerini henüz göndermez.
+- `retrieval_logs.project_tokens` yalnızca kayıt içeriklerini sayar; bağlamdaki kayıt başlıkları
+  (tür, tarih, id) sayılmaz. Küçük projelerde gönderilen bağlam bu tabandan büyük çıkabilir.
+  Deneyden önce karşılaştırma tabanı aynı biçimlendirmeyle hesaplanmalı.
+- PGlite (`npm run db:lite`) tek oturumludur: yalnızca geliştirme ve test içindir, `PG_POOL_MAX=1` gerekir.
