@@ -22,6 +22,10 @@ npm run admin -- create-user --email ali@ornek.com --name "Ali"
 npm run dev           # http://localhost:8787
 ```
 
+Anlamsal arama varsayılan olarak açıktır (`EMBEDDING_PROVIDER=local`). İlk açılışta çok dilli
+model (~120 MB) indirilir; vektörler arka planda üretilir. Durum: `GET /v1/embeddings/status`.
+Kapatmak için `EMBEDDING_PROVIDER=none`; OpenAI uyumlu bir uç için `.env.example` dosyasına bakın.
+
 ```bash
 KEY=mc_...   # create-user çıktısındaki apiKey
 

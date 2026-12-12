@@ -1,7 +1,7 @@
 # MINDCORE — Mimari ve Geliştirme Planı
 
-> Durum: Faz 1 altyapısı kuruldu (kimlik, çok kullanıcılı yetki, hafıza kaydı, arama,
-> seçici bağlam, MCP uç noktası, Claude Code eklentisi). Performans ve token tasarrufu
+> Durum: Faz 1 tamamlandı (kimlik, çok kullanıcılı yetki, hafıza kaydı, arama, seçici bağlam,
+> MCP uç noktası, Claude Code eklentisi). Faz 2'den anlamsal (hibrit) arama eklendi. Performans ve token tasarrufu
 > **henüz ölçülmedi**; ölçüm altyapısı (`retrieval_logs`) hazır.
 
 ## 1. Genel bakış
@@ -76,9 +76,13 @@ Memory: org_id, owner_user_id, project_id?, team_id?, scope
 `eklenti → POST /v1/memories/batch → yetki kontrolü → gizli bilgi maskeleme → token hesabı
 → (user, platform, sourceRef) ile tekilleştirme → memories`
 
+**Vektörleştirme (arka plan)**
+`yeni kayıt → işçi uyanır → başlık + yol + içerik ~400 karakterlik örtüşen parçalara bölünür
+→ gömme modeli → memory_embeddings (model etiketiyle) → embedding_state`
+
 **Bağlam (seçici aktarım)**
-`get_context(query) → tam metin arama (görünür kayıtlar) → skor = ts_rank × zaman ağırlığı
-→ token bütçesine paketleme → yanıt + retrieval_logs`
+`get_context(query) → [kelime araması ∥ anlamsal arama] (yalnızca görünür kayıtlar)
+→ RRF ile birleştirme → token bütçesine paketleme → yanıt + retrieval_logs`
 
 `retrieval_logs` her istekte şunları tutar: aday sayısı/tokenı, gönderilen token,
 projedeki tüm görünür hafızanın tokenı (karşılaştırma tabanı), gecikme. Araştırma
@@ -106,6 +110,42 @@ sorusu bu tablodan ölçülecektir.
 
 **MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`.
 
+Ek uç: `GET /v1/embeddings/status` (kullanıcının kayıtlarının vektörleştirme durumu).
+Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `semantic`.
+
+## 5.1 Anlamsal arama
+
+| Konu | Karar |
+|---|---|
+| Sağlayıcı | `Embedder` arayüzü (`packages/core`). `local` (transformers.js, ONNX), `openai` (OpenAI uyumlu uç), `none`. |
+| Varsayılan model | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` (384 boyut). Aşağıdaki ölçümle seçildi. |
+| Depolama | `memory_embeddings(memory_id, model, chunk_index, vector)`. Boyut sabit değil; model değişince eski vektörler bozulmaz, yeni model için yeniden üretilir. |
+| Parçalama | ~400 karakter, 80 örtüşme, kayıt başına en fazla 16 parça (MiniLM girdi sınırı 128 token). Skor = en benzer parça. |
+| Birleştirme | Reciprocal Rank Fusion (k=60): ts_rank ile kosinüs aynı ölçekte olmadığı için yalnızca sıra kullanılır. |
+| Eşik | Model başına en düşük benzerlik (MiniLM: 0.15); konu dışı sorgular boş döner. |
+| Dayanıklılık | Sağlayıcı hata verirse arama kelime aramasına düşer (`mode: "keyword"` döner). İşçi başarısız kayıtları üstel geri çekilmeyle 6 kez dener. |
+| Yetki | Vektör sorgusu aynı `VISIBLE` filtresini kullanır. |
+
+**Model seçimi (küçük ön ölçüm).** 8 kayıt, 10 Türkçe/İngilizce soru:
+
+| Model | Boyut | İlk sırada doğru | MRR | Doğru–yanlış farkı |
+|---|---|---|---|---|
+| multilingual-e5-small | 384 | 5/10 | 0.67 | −0.004 |
+| multilingual-e5-base | 768 | 7/10 | 0.80 | 0.011 |
+| **paraphrase-multilingual-MiniLM-L12-v2** | 384 | 7/10 | 0.81 | **0.130** |
+
+**Canlı sistemde arama modları** (aynı veri, PGlite + gerçek model, 5 sonuç):
+
+| Mod | İlk sırada doğru | İlk 3'te doğru | MRR | Sonuçsuz soru | Konu dışı sorguya sonuç |
+|---|---|---|---|---|---|
+| keyword | 0/10 | 0/10 | 0.00 | 10/10 | 0 |
+| semantic | 7/10 | 9/10 | 0.81 | 0/10 | 0 |
+| hybrid | 7/10 | 9/10 | 0.81 | 0/10 | 0 |
+
+> Bu, sistemin çalıştığını gösteren bir duman testidir; araştırma sonucu değildir. Veri seti
+> çok küçüktür ve geliştirici tarafından yazılmıştır. Rapor için gerçek proje geçmişinden,
+> bağımsız etiketlenmiş bir değerlendirme seti gerekir.
+
 ## 6. Yol haritası
 
 ### Faz 1 — Çekirdek prototip (bu sürüm)
@@ -120,8 +160,10 @@ sorusu bu tablodan ölçülecektir.
 - [ ] İlk kullanıcı testi: tek kullanıcı, iki platform (Claude Code + Cursor MCP)
 
 ### Faz 2 — Arama kalitesi ve çoklu platform
-- Anlamsal arama: `memories.embedding vector(N)` migration'ı, `Embedder` arayüzü,
-  arka plan işçisi (`apps/worker`), FTS + vektör sonuçlarının birleştirilmesi (RRF).
+- [x] Anlamsal arama: `Embedder` arayüzü, yerel/OpenAI sağlayıcılar, arka plan işçisi, RRF ile hibrit arama.
+- [ ] Kelime araması doğal dil sorularında AND mantığı yüzünden boş dönüyor (yukarıdaki tabloda 0/10):
+  sorgu terimlerinin OR ile aranması ve etkisiz kelimelerin atılması.
+- [ ] İşçiyi ayrı süreç olarak çalıştırma (`apps/worker`, `EMBEDDING_WORKER=off` ile API'den ayırma).
 - Otomatik sınıflandırma: konu/teknoloji etiketleri, karar tespiti, `memory_links`.
 - Oturum özetleme: uzun konuşmaları `summary` kaydına indirgeme (bağlamda önce özet).
 - Codex, Cursor, Antigravity kayıt eklentileri (resmî genişletme belgelerine göre).
@@ -138,8 +180,16 @@ sorusu bu tablodan ölçülecektir.
 
 ## 7. Bilinen sınırlamalar
 - `estimateTokens` ≈ karakter/4 tahminidir; ölçüm için gerçek tokenizer gerekir.
-- `simple` FTS sözlüğü Türkçe kök bulma yapmaz ("kararlar" ≠ "karar"). Faz 2'de vektör
-  arama bu açığı kapatacak; gerekirse `pg_trgm` eklenebilir.
+- `simple` FTS sözlüğü Türkçe kök bulma yapmaz ("kararlar" ≠ "karar"); anlamsal arama bu açığı
+  büyük ölçüde kapatıyor.
+- Vektör araması tam taramadır (indeks yok). Prototip ölçeğinde yeterli; büyük veride model
+  başına HNSW ifade indeksi ve pgvector `iterative_scan` gerekir (Faz 3).
+- 0.15 eşiği gevşektir: konu dışı soruları eler ama zayıf ilgili kayıtlar da bağlama girer.
+  Bütçe dolana kadar marjinal kayıt eklememek için bağlam paketlemede ayrı bir eşik düşünülmeli.
+- Kayıt başına 16 parça sınırı: ~6000 karakterden uzun içeriğin sonu vektörlenmez (kelime
+  aramasında yine bulunur). Uzun kayıtlar için özetleme planlanıyor.
+- Vektörler kayıt metninden türetilir; kayıt silinince (yumuşak silme) arama dışında kalır, kalıcı
+  silmede `ON DELETE CASCADE` ile silinir.
 - Üye ekleme yalnızca kayıtlı kullanıcılar için; kullanıcılar şimdilik `admin` CLI ile açılır.
 - Kayıt kancası araç çağrılarını ve dosya değişikliklerini henüz göndermez.
 - `retrieval_logs.project_tokens` yalnızca kayıt içeriklerini sayar; bağlamdaki kayıt başlıkları
