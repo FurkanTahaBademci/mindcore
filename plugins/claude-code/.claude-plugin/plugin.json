@@ -1,0 +1,5 @@
+{
+  "name": "mindcore",
+  "version": "0.1.0",
+  "description": "MINDCORE ortak hafıza: oturumları (izinle) kaydeder ve MCP üzerinden geçmiş bağlamı getirir."
+}

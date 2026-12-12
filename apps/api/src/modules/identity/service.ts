@@ -1,0 +1,79 @@
+import {
+  assertOrgAdmin,
+  assertOrgMember,
+  assertTeamManager,
+  BadRequest,
+  Forbidden,
+  NotFound,
+  type AccessContext,
+  type AddOrgMemberInput,
+  type AddTeamMemberInput,
+  type CreateOrgInput,
+  type CreateTeamInput,
+} from "@mindcore/core";
+import * as repo from "@mindcore/db";
+import { generateApiKey } from "../../lib/api-keys.ts";
+import type { Deps } from "../../deps.ts";
+
+export function identityService({ db }: Deps) {
+  return {
+    async me(user: repo.User, ctx: AccessContext) {
+      const orgs = await repo.listOrgsForUser(db, user.id);
+      const teams = [...ctx.teams].map(([id, t]) => ({ id, ...t }));
+      return { user, orgs, teams };
+    },
+
+    createOrg: (ctx: AccessContext, input: CreateOrgInput) =>
+      repo.createOrg(db, ctx.userId, input.name, input.slug),
+
+    async listMembers(ctx: AccessContext, orgId: string) {
+      assertOrgMember(ctx, orgId);
+      return repo.listOrgMembers(db, orgId);
+    },
+
+    /** Faz 1: kullanıcı önceden kayıtlı olmalı. Davet akışı Faz 2'de. */
+    async addMember(ctx: AccessContext, orgId: string, input: AddOrgMemberInput) {
+      assertOrgAdmin(ctx, orgId);
+      if (input.role === "owner" && ctx.orgs.get(orgId) !== "owner") {
+        throw new Forbidden("Yalnızca owner başka bir owner atayabilir");
+      }
+      const user = await repo.findUserByEmail(db, input.email);
+      if (!user) throw new NotFound("Bu e-posta ile kayıtlı kullanıcı yok");
+      await repo.upsertOrgMember(db, orgId, user.id, input.role);
+      return { userId: user.id, role: input.role };
+    },
+
+    async listTeams(ctx: AccessContext, orgId: string) {
+      assertOrgMember(ctx, orgId);
+      return repo.listTeams(db, orgId);
+    },
+
+    async createTeam(ctx: AccessContext, input: CreateTeamInput) {
+      assertOrgAdmin(ctx, input.orgId);
+      return repo.createTeam(db, input.orgId, input.name, ctx.userId);
+    },
+
+    async addTeamMember(ctx: AccessContext, teamId: string, input: AddTeamMemberInput) {
+      const team = await repo.getTeam(db, teamId);
+      if (!team || !ctx.orgs.has(team.orgId)) throw new NotFound("Ekip bulunamadı");
+      assertTeamManager(ctx, teamId, team.orgId);
+      if (!(await repo.isOrgMember(db, team.orgId, input.userId))) {
+        throw new BadRequest("Kullanıcı önce organizasyona eklenmeli");
+      }
+      await repo.upsertTeamMember(db, teamId, input.userId, input.role);
+      return { teamId, userId: input.userId, role: input.role };
+    },
+
+    listApiKeys: (ctx: AccessContext) => repo.listApiKeys(db, ctx.userId),
+
+    async createApiKey(ctx: AccessContext, name: string) {
+      const key = generateApiKey();
+      const { id } = await repo.insertApiKey(db, ctx.userId, name, key.prefix, key.hash);
+      return { id, name, key: key.plaintext, note: "Bu anahtar yalnızca şimdi gösterilir." };
+    },
+
+    async revokeApiKey(ctx: AccessContext, keyId: string) {
+      if (!(await repo.revokeApiKey(db, ctx.userId, keyId))) throw new NotFound("Anahtar bulunamadı");
+    },
+  };
+}

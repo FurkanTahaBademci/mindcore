@@ -1,0 +1,19 @@
+services:
+  postgres:
+    # pgvector içeren imaj: anlamsal arama (Faz 2) için hazır
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: mindcore
+      POSTGRES_PASSWORD: mindcore
+      POSTGRES_DB: mindcore
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mindcore"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

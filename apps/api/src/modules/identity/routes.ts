@@ -1,0 +1,40 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { AddOrgMemberInput, AddTeamMemberInput, CreateOrgInput, CreateTeamInput } from "@mindcore/core";
+import { IdParam, parse } from "../../lib/validate.ts";
+import type { Deps } from "../../deps.ts";
+import { identityService } from "./service.ts";
+
+export const identityModule =
+  (deps: Deps): FastifyPluginAsync =>
+  async (app) => {
+    const svc = identityService(deps);
+
+    app.get("/v1/me", (req) => svc.me(req.auth.user, req.auth.access));
+
+    app.post("/v1/orgs", async (req, reply) =>
+      reply.status(201).send(await svc.createOrg(req.auth.access, parse(CreateOrgInput, req.body))),
+    );
+    app.get("/v1/orgs/:id/members", (req) => svc.listMembers(req.auth.access, parse(IdParam, req.params).id));
+    app.post("/v1/orgs/:id/members", (req) =>
+      svc.addMember(req.auth.access, parse(IdParam, req.params).id, parse(AddOrgMemberInput, req.body)),
+    );
+    app.get("/v1/orgs/:id/teams", (req) => svc.listTeams(req.auth.access, parse(IdParam, req.params).id));
+
+    app.post("/v1/teams", async (req, reply) =>
+      reply.status(201).send(await svc.createTeam(req.auth.access, parse(CreateTeamInput, req.body))),
+    );
+    app.post("/v1/teams/:id/members", (req) =>
+      svc.addTeamMember(req.auth.access, parse(IdParam, req.params).id, parse(AddTeamMemberInput, req.body)),
+    );
+
+    app.get("/v1/api-keys", (req) => svc.listApiKeys(req.auth.access));
+    app.post("/v1/api-keys", async (req, reply) => {
+      const { name } = parse(z.object({ name: z.string().min(1).max(100) }), req.body);
+      return reply.status(201).send(await svc.createApiKey(req.auth.access, name));
+    });
+    app.delete("/v1/api-keys/:id", async (req, reply) => {
+      await svc.revokeApiKey(req.auth.access, parse(IdParam, req.params).id);
+      return reply.status(204).send();
+    });
+  };

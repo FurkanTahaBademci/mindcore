@@ -1,0 +1,16 @@
+{
+  "name": "@mindcore/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts"
+  },
+  "dependencies": {
+    "@mindcore/core": "*",
+    "pg": "^8.23.1"
+  }
+}

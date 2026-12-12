@@ -1,0 +1,28 @@
+{
+  "name": "mindcore",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @mindcore/api",
+    "start": "npm run start -w @mindcore/api",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run migrate -w @mindcore/db",
+    "admin": "npm run admin -w @mindcore/api --",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsx --test \"packages/**/*.test.ts\" \"apps/**/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
