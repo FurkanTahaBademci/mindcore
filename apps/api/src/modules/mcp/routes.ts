@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Deps } from "../../deps.ts";
 import { createMcpServer } from "./server.ts";
+import { mcpAuthChallenge } from "../oauth/routes.ts";
 
 /**
  * MCP Streamable HTTP uç noktası (durumsuz mod). Claude Code, Codex, Cursor ve
@@ -10,6 +11,9 @@ import { createMcpServer } from "./server.ts";
 export const mcpModule =
   (deps: Deps): FastifyPluginAsync =>
   async (app) => {
+    // 401'lerde OAuth keşfi için WWW-Authenticate (RFC 9728 §5.1); istemci tek tıkla bağlanır.
+    app.addHook("onSend", mcpAuthChallenge(deps));
+
     app.post("/mcp", async (req, reply) => {
       const server = createMcpServer(deps, req.auth.access);
       const transport = new StreamableHTTPServerTransport({

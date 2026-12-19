@@ -20,15 +20,24 @@ Yetkilendirme sunucusu ve kaynak sunucusu aynı uygulamadır (`apps/api`).
 | GET `/.well-known/oauth-protected-resource` (ve `/.well-known/oauth-protected-resource/mcp`) | `{ resource: "<PUBLIC_URL>/mcp", authorization_servers: ["<PUBLIC_URL>"], bearer_methods_supported: ["header"], scopes_supported: ["mcp"] }` |
 | GET `/.well-known/oauth-authorization-server` | `issuer`, `authorization_endpoint: <PUBLIC_URL>/oauth/authorize`, `token_endpoint: /oauth/token`, `registration_endpoint: /oauth/register`, `revocation_endpoint: /oauth/revoke`, `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code","refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `scopes_supported: ["mcp"]` |
 
-`/mcp` kimliksiz istekte `401` + `WWW-Authenticate: Bearer resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource"` döner.
+`/mcp` kimliksiz istekte `401` + `WWW-Authenticate: Bearer resource_metadata="<PUBLIC_URL>/.well-known/oauth-protected-resource", scope="mcp"` döner
+(belirteç gönderilmiş ama geçersiz/süresi dolmuşsa başa `error="invalid_token"` eklenir).
+
+Yetkilendirme sunucusu üst verisinde ayrıca `authorization_response_iss_parameter_supported: true` vardır (RFC 9207):
+onay/ret yönlendirmelerine ve yönlendirilen hatalara `iss=<PUBLIC_URL>` eklenir. Client ID Metadata Documents
+(MCP 2026-07-28'in önerdiği yöntem) desteklenmez ve ilan edilmez; istemciler dinamik kayda (DCR) düşer.
+Keşif, kayıt, belirteç ve iptal uçlarında `Access-Control-Allow-Origin: *` vardır (tarayıcıda çalışan istemciler
+için; bu uçlar çerez kullanmaz). `/oauth/authorize`, `/v1/*` ve `/mcp`'de CORS yoktur.
 
 ## Akış
 
 1. **Kayıt** — POST `/oauth/register` (kimliksiz, IP başına hız sınırlı): yalnızca genel istemciler
-   (`token_endpoint_auth_method: "none"`). `redirect_uris`: `https://…`, geri döngü (`http://127.0.0.1:*`, `http://localhost:*`)
+   (`token_endpoint_auth_method` ne istenirse istensin `"none"` olarak kaydedilir ve yanıtta öyle döner; RFC 7591 §3.2.1). IP başına saatte 60 kayıt. `redirect_uris`: `https://…`, geri döngü (`http://127.0.0.1:*`, `http://localhost:*`)
    veya özel şema (`cursor://`, `vscode://`, `claude://` gibi). Yanıt RFC 7591: `client_id`, `client_name`, `redirect_uris`, …
 2. **Yetki isteği** — GET `/oauth/authorize?response_type=code&client_id&redirect_uri&code_challenge&code_challenge_method=S256&state&scope&resource`
-   API parametreleri doğrular (istemci var, redirect_uri birebir kayıtlı, PKCE S256 zorunlu, `resource` verilmişse `<PUBLIC_URL>/mcp`).
+   API parametreleri doğrular (istemci var, redirect_uri birebir kayıtlı — geri döngü `http` adreslerinde yalnızca port serbest,
+   RFC 8252 §7.3 —, PKCE S256 zorunlu, `resource` verilmişse `<PUBLIC_URL>/mcp`; şema/host büyük-küçük harfi ve sondaki `/` yok sayılır,
+   `<PUBLIC_URL>` kökü de kabul edilir, belirteç yine `/mcp` için verilir). Tanınmayan kapsamlar yok sayılır, verilen kapsam her zaman `mcp`.
    Geçersiz `client_id`/`redirect_uri` → hata sayfası (yönlendirme YOK). Diğer hatalar → `redirect_uri?error=…&state=…`.
    Geçerliyse 10 dakikalık bekleyen istek oluşturur ve `302 → /connect/<requestId>` yapar.
 3. **Onay (SPA `/connect/:id`)** — oturum yoksa `/login?next=/connect/:id`. Sonra:
@@ -37,11 +46,18 @@ Yetkilendirme sunucusu ve kaynak sunucusu aynı uygulamadır (`apps/api`).
    - POST `/v1/oauth/requests/:id/deny` → `{ redirectUrl }` (`error=access_denied`)
    SPA `window.location.assign(redirectUrl)` yapar. Onay isteği yalnızca onu açan kullanıcıya bağlanır (ilk GET'te).
 4. **Belirteç** — POST `/oauth/token` (form-urlencoded ve JSON kabul):
-   - `grant_type=authorization_code`: `code`, `redirect_uri`, `client_id`, `code_verifier` (PKCE doğrulama), isteğe bağlı `resource`. Kod tek kullanımlık, 60 sn ömürlü.
+   - `grant_type=authorization_code`: `code`, `client_id`, `code_verifier` (PKCE doğrulama), isteğe bağlı `redirect_uri` (verilirse yetki isteğindekiyle
+     birebir aynı olmalı) ve `resource`. Kod tek kullanımlık, 60 sn ömürlü; ikinci kullanımda o koddan verilmiş izin iptal edilir.
+     `client_id`, `Authorization: Basic` başlığından da okunur (gizli anahtar yok sayılır).
    - `grant_type=refresh_token`: dönüşümlü (rotation); eski yenileme belirteci kullanılırsa tüm izin (grant) iptal edilir.
    - Yanıt: `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope: "mcp" }`. Hatalar RFC 6749 biçiminde.
+     `Cache-Control: no-store`. IP başına 10 dakikada 60 başarısız istekten sonra `429` (başarılı istekler sayılmaz).
 5. **Kullanım** — `Authorization: Bearer mco_…` yalnızca `/mcp` için geçerlidir (REST `/v1/*` için değil). Askıdaki kullanıcıda `403`.
-6. **İptal** — POST `/oauth/revoke` (RFC 7009).
+6. **İptal** — POST `/oauth/revoke` (RFC 7009): `token`, isteğe bağlı `token_type_hint`, `client_id`. Her zaman `200`
+   (bilinmeyen belirteç dahil). Erişim belirteci yalnızca kendisini, yenileme belirteci tüm bağlantıyı (izni) iptal eder.
+
+Etkin izin (kullanıcı, istemci) başına tektir; aynı istemci yeniden onaylanırsa mevcut izne yeni belirteçler eklenir.
+Hesap askıya alınınca veya şifre sıfırlanınca tüm izinler iptal edilir (`revokeAllOAuthGrantsForUser`, `packages/db/src/repositories/oauth.ts`).
 
 Belirteçler: erişim `mco_…` (1 saat), yenileme `mcr_…` (90 gün); veritabanında yalnızca SHA-256 özeti.
 

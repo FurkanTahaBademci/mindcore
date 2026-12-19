@@ -7,19 +7,46 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
-import { createPool, createUser, insertApiKey, migrate, setUserPassword, updateUser, type Db } from "@mindcore/db";
+import {
+  createOAuthClient,
+  createOrg,
+  createPool,
+  createUser,
+  insertApiKey,
+  insertOAuthToken,
+  migrate,
+  setUserPassword,
+  updateUser,
+  upsertOAuthGrant,
+  type Db,
+} from "@mindcore/db";
 import { startLiteServer } from "../../../packages/db/src/lite-server.ts";
 import { generateApiKey } from "./lib/api-keys.ts";
 import { hashPassword } from "./lib/passwords.ts";
 import { buildServer } from "./server.ts";
+import type { Config } from "./config.ts";
 
 let db: Db;
 let app: FastifyInstance;
 let stopLite: (() => Promise<void>) | undefined;
+let config: Config;
 
 const PASSWORD = "dogru-sifre-123";
 const ids: Record<string, string> = {};
 let veliKey = "";
+let adminKey = "";
+
+/** Üretim ayarı (Secure) olduğu için çerez adı __Host- önekli. */
+const COOKIE = "__Host-mc_session";
+/** Hız sınırları testleri etkilemesin diye her istek varsayılan olarak farklı bir IP'den gelir. */
+let ipSeq = 0;
+const nextIp = () => `10.1.${(++ipSeq >> 8) & 255}.${ipSeq & 255}`;
+
+async function newApiKey(userId: string) {
+  const key = generateApiKey();
+  await insertApiKey(db, userId, "test", key.prefix, key.hash);
+  return key.plaintext;
+}
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 interface Opts {
@@ -32,14 +59,14 @@ interface Opts {
 
 async function call(method: Method, url: string, opts: Opts = {}) {
   const headers: Record<string, string> = {};
-  if (opts.cookie) headers.cookie = `mc_session=${opts.cookie}`;
+  if (opts.cookie) headers.cookie = `${COOKIE}=${opts.cookie}`;
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
   if (opts.csrf ?? Boolean(opts.cookie)) headers["x-requested-with"] = "mindcore-web";
   const res = await app.inject({
     method,
     url,
     headers,
-    remoteAddress: opts.ip ?? "10.0.0.1",
+    remoteAddress: opts.ip ?? nextIp(),
     ...(opts.body !== undefined ? { payload: opts.body as object } : {}),
   });
   const setCookie = res.headers["set-cookie"];
@@ -48,7 +75,7 @@ async function call(method: Method, url: string, opts: Opts = {}) {
     status: res.statusCode,
     body: res.body ? JSON.parse(res.body) : undefined,
     setCookie: raw,
-    cookie: raw?.match(/^mc_session=([^;]*)/)?.[1] || undefined,
+    cookie: raw?.match(/^__Host-mc_session=([^;]*)/)?.[1] || undefined,
   };
 }
 
@@ -72,21 +99,18 @@ before(async () => {
   }
   db = createPool(url, 1);
   await migrate(db, () => {});
-  app = await buildServer({
-    db,
-    config: {
-      host: "127.0.0.1",
-      port: 0,
-      logLevel: "silent",
-      databaseUrl: url,
-      defaultTokenBudget: 2000,
-      embedding: { provider: "none", model: "test", baseUrl: "", worker: false },
-      publicUrl: "http://panel.test",
-      sessionCookieSecure: true,
-      trustProxy: false,
-    },
-    embedder: null,
-  });
+  config = {
+    host: "127.0.0.1",
+    port: 0,
+    logLevel: "silent",
+    databaseUrl: url,
+    defaultTokenBudget: 2000,
+    embedding: { provider: "none", model: "test", baseUrl: "", worker: false },
+    publicUrl: "http://panel.test",
+    sessionCookieSecure: true,
+    trustProxy: false,
+  };
+  app = await buildServer({ db, config, embedder: null });
 
   // Yönetici (şifreli) ve CLI ile açılmış gibi bir kullanıcı (şifreli + API anahtarı).
   const admin = await createUser(db, "yonetici@ornek.com", "Yönetici", { isAdmin: true });
@@ -95,9 +119,8 @@ before(async () => {
   const veli = await createUser(db, "veli@ornek.com", "Veli");
   await setUserPassword(db, veli.id, await hashPassword(PASSWORD));
   ids.veli = veli.id;
-  const key = generateApiKey();
-  await insertApiKey(db, veli.id, "test", key.prefix, key.hash);
-  veliKey = key.plaintext;
+  veliKey = await newApiKey(veli.id);
+  adminKey = await newApiKey(admin.id);
 });
 
 after(async () => {
@@ -231,7 +254,7 @@ describe("yönetim uçları", () => {
     assert.equal(stats.status, 200);
     assert.equal(stats.body.users.admins, 1);
     assert.equal(typeof stats.body.orgs, "number");
-    assert.equal(stats.body.apiKeys, 1);
+    assert.equal(stats.body.apiKeys, 2);
     const users = await call("GET", "/v1/admin/users", { cookie: admin });
     const v = users.body.users.find((u: { id: string }) => u.id === ids.veli);
     assert.equal(v.apiKeyCount, 1);
@@ -294,13 +317,15 @@ describe("yönetim uçları", () => {
   });
 
   test("davet: org'a katılım, yenileme, süre dolumu ve geri alma", async () => {
+    // orgId ile davet için admin o org'un owner/admin'i olmalı
+    ids.adminOrg = (await createOrg(db, ids.admin!, "Yönetici Org", "yonetici-org")).id;
     const first = await call("POST", "/v1/admin/invitations", {
       cookie: admin,
-      body: { email: "can@ornek.com", orgId: ids.veliOrg },
+      body: { email: "can@ornek.com", orgId: ids.adminOrg },
     });
     const second = await call("POST", "/v1/admin/invitations", {
       cookie: admin,
-      body: { email: "can@ornek.com", orgId: ids.veliOrg },
+      body: { email: "can@ornek.com", orgId: ids.adminOrg },
     });
     assert.equal(second.status, 201);
     // Yeni davet eskisini geçersiz kılar
@@ -312,7 +337,7 @@ describe("yönetim uçları", () => {
     const me = await call("GET", "/v1/me", { cookie: accepted.cookie });
     assert.deepEqual(
       me.body.orgs.map((o: { id: string; role: string }) => [o.id, o.role]),
-      [[ids.veliOrg, "member"]],
+      [[ids.adminOrg, "member"]],
     );
 
     // Süre dolumu
@@ -343,9 +368,15 @@ describe("yönetim uçları", () => {
     const token = tokenOf(link.body.url);
     assert.equal((await call("GET", `/v1/auth/invitations/${token}`)).body.kind, "reset");
 
+    assert.equal((await call("GET", "/v1/me", { bearer: veliKey })).status, 200);
     const res = await call("POST", `/v1/auth/invitations/${token}/accept`, { body: { password: "sifirlanan-sifre" } });
     assert.equal(res.status, 200);
     assert.equal((await call("GET", "/v1/me", { cookie: old })).status, 401);
+    // Sıfırlama API anahtarlarını da iptal eder
+    assert.equal((await call("GET", "/v1/me", { bearer: veliKey })).status, 401);
+    const keys = await call("GET", "/v1/api-keys", { cookie: res.cookie });
+    assert.ok(keys.body.every((k: { revokedAt: string | null }) => k.revokedAt !== null));
+    veliKey = await newApiKey(ids.veli!);
     assert.equal((await call("GET", "/v1/me", { cookie: res.cookie })).status, 200);
     assert.equal((await call("POST", `/v1/auth/invitations/${token}/accept`, { body: { password: "ikinci-deneme-1" } })).status, 404);
     assert.equal((await login("veli@ornek.com", "sifirlanan-sifre")).status, 200);
@@ -358,13 +389,15 @@ describe("yönetim uçları", () => {
     assert.equal((await call("POST", `/v1/admin/users/${pendingUser.id}/reset-link`, { cookie: admin })).status, 409);
   });
 
-  test("askıya alınan kullanıcı çerez, API anahtarı ve MCP ile 403 alır", async () => {
+  test("askıya alma oturumları iptal eder; API anahtarı ve MCP 403 alır", async () => {
     const sus = await call("PATCH", `/v1/admin/users/${ids.veli}`, { cookie: admin, body: { status: "suspended" } });
     assert.equal(sus.status, 200);
     assert.equal(sus.body.user.status, "suspended");
 
+    // Askıya alma web oturumlarını hemen iptal eder (çerez artık geçersiz).
+    assert.equal((await call("GET", "/v1/me", { cookie: veli })).status, 401);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM web_sessions WHERE user_id = $1 AND revoked_at IS NULL", [ids.veli])).rows[0].n, 0);
     for (const res of [
-      await call("GET", "/v1/me", { cookie: veli }),
       await call("GET", "/v1/me", { bearer: veliKey }),
       await call("POST", "/mcp", { bearer: veliKey, body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } }),
       await login("veli@ornek.com"),
@@ -377,7 +410,10 @@ describe("yönetim uçları", () => {
 
     const back = await call("PATCH", `/v1/admin/users/${ids.veli}`, { cookie: admin, body: { status: "active" } });
     assert.equal(back.body.user.status, "active");
+    // API anahtarı geri döner; web oturumları askıya almada iptal edildi → yeniden giriş gerekir
     assert.equal((await call("GET", "/v1/me", { bearer: veliKey })).status, 200);
+    assert.equal((await call("GET", "/v1/me", { cookie: veli })).status, 401);
+    veli = await loginCookie("veli@ornek.com");
     assert.equal((await call("GET", "/v1/me", { cookie: veli })).status, 200);
   });
 
@@ -411,5 +447,236 @@ describe("yönetim uçları", () => {
       (await call("PATCH", "/v1/admin/users/00000000-0000-0000-0000-000000000000", { cookie: admin, body: { displayName: "x" } })).status,
       404,
     );
+  });
+});
+
+describe("güvenlik sertleştirmeleri", () => {
+  let admin = "";
+  before(async () => {
+    admin = await loginCookie("yonetici@ornek.com");
+  });
+
+  test("son admin koruması eşzamanlı isteklerde de geçerli (atomik)", async () => {
+    // Bu noktada iki etkin admin var: yönetici ve Veli. İkisi aynı anda birbirini düşürür.
+    const veli = await loginCookie("veli@ornek.com");
+    const stats = await call("GET", "/v1/admin/stats", { cookie: admin });
+    assert.equal(stats.body.users.admins, 2);
+    const [a, b] = await Promise.all([
+      call("PATCH", `/v1/admin/users/${ids.veli}`, { cookie: admin, body: { isAdmin: false } }),
+      call("PATCH", `/v1/admin/users/${ids.admin}`, { cookie: veli, body: { isAdmin: false } }),
+    ]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    const { rows } = await db.query("SELECT count(*)::int AS n FROM users WHERE is_admin AND status = 'active'");
+    assert.equal(rows[0].n, 1);
+    // Başlangıç durumuna dön: yalnızca yönetici admin
+    await updateUser(db, ids.admin!, { isAdmin: true });
+    await updateUser(db, ids.veli!, { isAdmin: false, displayName: "Veli" });
+  });
+
+  test("API anahtarı hesap/yetki yönetimi yapamaz: 403 session_required", async () => {
+    for (const [method, url, body] of [
+      ["GET", "/v1/admin/stats", undefined],
+      ["GET", "/v1/admin/users", undefined],
+      ["POST", "/v1/admin/invitations", { email: "anahtar@ornek.com" }],
+      ["PATCH", `/v1/admin/users/${ids.veli}`, { isAdmin: true }],
+      ["POST", `/v1/admin/users/${ids.veli}/reset-link`, undefined],
+      ["POST", "/v1/auth/password", { currentPassword: PASSWORD, newPassword: "yeni-sifre-12345" }],
+      ["POST", "/v1/api-keys", { name: "kopya" }],
+      ["DELETE", "/v1/api-keys/00000000-0000-0000-0000-000000000000", undefined],
+    ] as const) {
+      const res = await call(method, url, { bearer: adminKey, body });
+      assert.equal(res.status, 403, `${method} ${url}`);
+      assert.equal(res.body.error, "session_required", `${method} ${url}`);
+    }
+    // Anahtarla kalan her şey çalışır
+    assert.equal((await call("GET", "/v1/me", { bearer: adminKey })).status, 200);
+    assert.equal((await call("GET", "/v1/api-keys", { bearer: adminKey })).status, 200);
+    // Web paneli (çerez) anahtar oluşturup iptal edebilir
+    const created = await call("POST", "/v1/api-keys", { cookie: admin, body: { name: "panel" } });
+    assert.equal(created.status, 201);
+    assert.equal((await call("DELETE", `/v1/api-keys/${created.body.id}`, { cookie: admin })).status, 204);
+  });
+
+  test("başka bir adminin sıfırlama bağlantısı panelden üretilemez", async () => {
+    const other = await createUser(db, "ikinci-admin@ornek.com", "İkinci Admin", { isAdmin: true });
+    const res = await call("POST", `/v1/admin/users/${other.id}/reset-link`, { cookie: admin });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error, "forbidden");
+    assert.match(res.body.message, /invite-link/);
+    // Admin olmayan kullanıcı için çalışır
+    assert.equal((await call("POST", `/v1/admin/users/${ids.veli}/reset-link`, { cookie: admin })).status, 201);
+    await updateUser(db, other.id, { isAdmin: false, status: "suspended" });
+  });
+
+  test("orgId ile davet yalnızca o org'un owner/admin'i için", async () => {
+    // Yönetici, Veli'nin org'unda üye değil
+    const foreign = await call("POST", "/v1/admin/invitations", {
+      cookie: admin,
+      body: { email: "yabanci-org@ornek.com", orgId: ids.veliOrg },
+    });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.body.error, "forbidden");
+    const missing = await call("POST", "/v1/admin/invitations", {
+      cookie: admin,
+      body: { email: "yabanci-org@ornek.com", orgId: "00000000-0000-0000-0000-000000000000" },
+    });
+    assert.equal(missing.status, 403, "olmayan org da 403 (varlık sızdırılmaz)");
+
+    const own = await createOrg(db, ids.admin!, "Yönetim", "yonetim-org");
+    const ok = await call("POST", "/v1/admin/invitations", {
+      cookie: admin,
+      body: { email: "kendi-org@ornek.com", orgId: own.id },
+    });
+    assert.equal(ok.status, 201);
+  });
+
+  test("giriş: IP başına dakikada 30 istek", async () => {
+    const ip = "10.20.0.1";
+    for (let i = 0; i < 30; i++) {
+      assert.equal((await login(`olmayan-${i}@ornek.com`, "yanlis", ip)).status, 401);
+    }
+    const blocked = await login("yonetici@ornek.com", PASSWORD, ip);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "rate_limited");
+    assert.equal((await login("yonetici@ornek.com", PASSWORD, "10.20.0.2")).status, 200);
+  });
+
+  test("giriş: e-posta başına 15 dakikada 30 başarısız deneme (dağıtık)", async () => {
+    const u = await createUser(db, "hedef@ornek.com", "Hedef");
+    await setUserPassword(db, u.id, await hashPassword(PASSWORD));
+    for (let i = 0; i < 30; i++) {
+      assert.equal((await login("hedef@ornek.com", "yanlis-sifre", `10.30.0.${i + 1}`)).status, 401);
+    }
+    const blocked = await login("hedef@ornek.com", PASSWORD, "10.30.1.1");
+    assert.equal(blocked.status, 429);
+    // Başka hesaplar etkilenmez
+    assert.equal((await login("yonetici@ornek.com", PASSWORD, "10.30.1.1")).status, 200);
+  });
+
+  test("şifre değişikliği ve davet uçları IP başına sınırlı", async () => {
+    const ip = "10.40.0.1";
+    const cookie = await loginCookie("yonetici@ornek.com");
+    for (let i = 0; i < 10; i++) {
+      const res = await call("POST", "/v1/auth/password", {
+        cookie,
+        ip,
+        body: { currentPassword: "yanlis-sifre", newPassword: "yeni-sifre-12345" },
+      });
+      assert.equal(res.status, 400);
+    }
+    const blocked = await call("POST", "/v1/auth/password", {
+      cookie,
+      ip,
+      body: { currentPassword: PASSWORD, newPassword: "yeni-sifre-12345" },
+    });
+    assert.equal(blocked.status, 429);
+    // Kullanıcı başına hatalı şifre sınırı (10) da doldu: başka IP'den de engellenir
+    const perUser = await call("POST", "/v1/auth/password", {
+      cookie,
+      body: { currentPassword: PASSWORD, newPassword: "yeni-sifre-12345" },
+    });
+    assert.equal(perUser.status, 429);
+
+    const invIp = "10.40.0.2";
+    for (let i = 0; i < 30; i++) {
+      assert.equal((await call("GET", `/v1/auth/invitations/uydurma-${i}`, { ip: invIp })).status, 404);
+    }
+    assert.equal((await call("GET", "/v1/auth/invitations/uydurma", { ip: invIp })).status, 429);
+    assert.equal(
+      (await call("POST", "/v1/auth/invitations/uydurma/accept", { ip: invIp, body: { password: "herhangi-sifre-1" } })).status,
+      429,
+    );
+  });
+
+  test("girdi sınırları: uzun e-posta 400, büyük gövde 413", async () => {
+    const long = `${"a".repeat(250)}@ornek.com`;
+    assert.equal((await login(long, "x")).status, 400);
+    assert.equal((await call("POST", "/v1/admin/invitations", { cookie: admin, body: { email: long } })).status, 400);
+    const huge = await call("POST", "/v1/auth/login", { body: { email: "a@b.co", password: "x".repeat(20_000) } });
+    assert.equal(huge.status, 413);
+  });
+
+  test("askıya alma ve şifre sıfırlama MCP OAuth izinlerini iptal eder", async () => {
+    const client = await createOAuthClient(db, { clientId: "test-istemci", name: "Test", redirectUris: ["http://localhost/cb"] });
+    const activeGrants = async () =>
+      (await db.query("SELECT count(*)::int AS n FROM oauth_grants WHERE user_id = $1 AND revoked_at IS NULL", [ids.veli])).rows[0].n;
+    const grant = async () => {
+      const g = await upsertOAuthGrant(db, { userId: ids.veli!, clientId: client.clientId, scope: "mcp", resource: "http://panel.test/mcp" });
+      await insertOAuthToken(db, { tokenHash: `h-${g.id}`, grantId: g.id, kind: "refresh", resource: "http://panel.test/mcp", ttlMs: 60_000 });
+    };
+
+    await grant();
+    assert.equal(await activeGrants(), 1);
+    await call("PATCH", `/v1/admin/users/${ids.veli}`, { cookie: admin, body: { status: "suspended" } });
+    assert.equal(await activeGrants(), 0);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM oauth_tokens WHERE revoked_at IS NULL")).rows[0].n, 0);
+    await call("PATCH", `/v1/admin/users/${ids.veli}`, { cookie: admin, body: { status: "active" } });
+
+    await grant();
+    const link = await call("POST", `/v1/admin/users/${ids.veli}/reset-link`, { cookie: admin });
+    const res = await call("POST", `/v1/auth/invitations/${tokenOf(link.body.url)}/accept`, { body: { password: PASSWORD } });
+    assert.equal(res.status, 200);
+    assert.equal(await activeGrants(), 0);
+    veliKey = await newApiKey(ids.veli!);
+  });
+
+  test("org üyesi ekleme e-posta varlığını sızdırmaz", async () => {
+    const org = await createOrg(db, ids.admin!, "Keşif", "kesif-org");
+    const missing = await call("POST", `/v1/orgs/${org.id}/members`, { cookie: admin, body: { email: "hic-yok@ornek.com" } });
+    const invited = await call("POST", "/v1/admin/invitations", { cookie: admin, body: { email: "bekleyen@ornek.com" } });
+    assert.equal(invited.status, 201);
+    const pending = await call("POST", `/v1/orgs/${org.id}/members`, { cookie: admin, body: { email: "bekleyen@ornek.com" } });
+    assert.equal(missing.status, 404);
+    assert.deepEqual(missing.body, pending.body);
+    assert.equal(missing.body.message, "Kullanıcı eklenemedi");
+    assert.equal(
+      (await call("POST", `/v1/orgs/${org.id}/members`, { cookie: admin, body: { email: "veli@ornek.com" } })).status,
+      200,
+    );
+  });
+});
+
+describe("çerez adı ve vekil ayarı (yerel geliştirme yapılandırması)", () => {
+  let dev: FastifyInstance;
+  before(async () => {
+    dev = await buildServer({ db, config: { ...config, sessionCookieSecure: false, trustProxy: true }, embedder: null });
+    dev.get("/__ip", async (req) => ({ ip: req.ip }));
+  });
+  after(async () => {
+    await dev?.close();
+  });
+
+  test("Secure kapalıyken çerez adı mc_session; __Host- adı kabul edilmez", async () => {
+    const res = await dev.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { email: "yonetici@ornek.com", password: PASSWORD },
+      remoteAddress: "127.0.0.1",
+      headers: { "x-forwarded-for": "10.50.0.1" },
+    });
+    assert.equal(res.statusCode, 200);
+    const raw = String(res.headers["set-cookie"]);
+    assert.match(raw, /^mc_session=/);
+    assert.ok(!raw.includes("Secure"));
+    const token = raw.match(/^mc_session=([^;]*)/)![1]!;
+    assert.equal((await dev.inject({ url: "/v1/me", headers: { cookie: `mc_session=${token}` } })).statusCode, 200);
+    // Üretim sunucusu (Secure) yalnızca __Host- adını okur
+    const prod = await app.inject({ url: "/v1/me", headers: { cookie: `mc_session=${token}` } });
+    assert.equal(prod.statusCode, 401);
+    assert.equal((await app.inject({ url: "/v1/me", headers: { cookie: `${COOKIE}=${token}` } })).statusCode, 200);
+  });
+
+  test("TRUST_PROXY: yalnızca geri döngüden gelen X-Forwarded-For'a güvenilir", async () => {
+    const viaCaddy = await dev.inject({ url: "/__ip", remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "203.0.113.7" } });
+    assert.equal(viaCaddy.json().ip, "203.0.113.7");
+    const direct = await dev.inject({ url: "/__ip", remoteAddress: "198.51.100.9", headers: { "x-forwarded-for": "203.0.113.7" } });
+    assert.equal(direct.json().ip, "198.51.100.9");
+    // İstemcinin uydurduğu XFF zincirinde yalnızca Caddy'nin eklediği son değer kullanılır
+    const spoof = await dev.inject({
+      url: "/__ip",
+      remoteAddress: "127.0.0.1",
+      headers: { "x-forwarded-for": "1.1.1.1, 203.0.113.8" },
+    });
+    assert.equal(spoof.json().ip, "203.0.113.8");
   });
 });

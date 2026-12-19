@@ -1,21 +1,26 @@
 /**
- * Uçtan uca entegrasyon testi: gerçek PostgreSQL şeması + API + MCP + Claude Code kancası.
+ * Uçtan uca entegrasyon testi: gerçek PostgreSQL şeması + API + MCP + otomatik kayıt kancası.
  *
  * TEST_DATABASE_URL verilirse o veritabanı kullanılır (boş bir veritabanı olmalı);
  * verilmezse bellek içi PGlite başlatılır (Docker gerekmez).
  */
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
-import { createPool, createUser, insertApiKey, migrate, type Db } from "@mindcore/db";
+import {
+  createOAuthClient,
+  createPool,
+  createUser,
+  insertApiKey,
+  insertOAuthToken,
+  migrate,
+  upsertOAuthGrant,
+  type Db,
+} from "@mindcore/db";
 import { startLiteServer } from "../../../packages/db/src/lite-server.ts";
 import type { Embedder } from "@mindcore/core";
 import { generateApiKey } from "./lib/api-keys.ts";
+import { generateSecret, OAUTH_ACCESS_PREFIX } from "./lib/oauth-tokens.ts";
 import { buildServer } from "./server.ts";
 import { EmbeddingWorker } from "./modules/embeddings/worker.ts";
 
@@ -385,7 +390,7 @@ describe("MCP", () => {
 
     const tools = await mcp("ayse", "tools/list", {});
     const names = tools.result.tools.map((t: { name: string }) => t.name).sort();
-    assert.deepEqual(names, ["get_context", "get_memory", "list_projects", "save_memory", "search_memory"]);
+    assert.deepEqual(names, ["capture_messages", "get_context", "get_memory", "list_projects", "save_memory", "search_memory"]);
 
     const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector" } });
     assert.ok(ctx.result.content[0].text.includes("PostgreSQL"), JSON.stringify(ctx));
@@ -404,58 +409,43 @@ describe("MCP", () => {
   });
 });
 
-describe("Claude Code kancası", () => {
-  test("izin dosyası varsa transcript'i gönderir, yoksa göndermez", async () => {
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const address = app.server.address();
-    const port = typeof address === "object" && address ? address.port : 0;
-    const dir = await mkdtemp(join(tmpdir(), "mindcore-hook-"));
-    const script = fileURLToPath(new URL("../../../plugins/claude-code/scripts/capture.mjs", import.meta.url));
+describe("otomatik kayıt kancası (MCP capture_messages)", () => {
+  test("kanca biçiminde mco_ belirteciyle yazar, çift tetiklenmeyi ve boş içeriği atlar", async () => {
+    // Panelden onaylanmış bir OAuth bağlantısının erişim belirteci (akışın kendisi oauth.test.ts'de).
+    const client = await createOAuthClient(db, { clientId: "mcc_kanca", name: "Claude Code", redirectUris: ["http://127.0.0.1:1/cb"] });
+    const grant = await upsertOAuthGrant(db, { userId: ids.ali!, clientId: client.clientId, scope: "mcp", resource: "http://panel.test/mcp" });
+    const access = generateSecret(OAUTH_ACCESS_PREFIX);
+    await insertOAuthToken(db, { tokenHash: access.hash, grantId: grant.id, kind: "access", resource: "http://panel.test/mcp", ttlMs: 60_000 });
 
-    const transcript = join(dir, "t.jsonl");
-    await writeFile(
-      transcript,
-      [
-        { type: "user", uuid: "u1", timestamp: "2026-12-12T10:00:00Z", message: { role: "user", content: "kancatesti nasıl çalışır?" } },
-        { type: "assistant", uuid: "a1", timestamp: "2026-12-12T10:00:05Z", message: { role: "assistant", content: [{ type: "thinking", thinking: "gizli" }, { type: "text", text: "kancatesti yanıtı" }] } },
-        { type: "user", uuid: "u2", message: { role: "user", content: [{ type: "tool_result", content: "araç çıktısı" }] } },
-      ]
-        .map((l) => JSON.stringify(l))
-        .join("\n"),
-    );
-
-    const runHook = (cwd: string) =>
-      new Promise<string>((resolve) => {
-        const child = spawn(process.execPath, [script], {
-          env: { ...process.env, MINDCORE_API_URL: `http://127.0.0.1:${port}`, MINDCORE_API_KEY: keys.ali, USERPROFILE: dir, HOME: dir },
-        });
-        let err = "";
-        child.stderr.on("data", (d) => (err += d));
-        child.on("close", () => resolve(err));
-        child.stdin.end(JSON.stringify({ session_id: "cc-1", transcript_path: transcript, cwd }));
+    const hook = async (role: "user" | "assistant", content: string) => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/mcp",
+        headers: {
+          authorization: `Bearer ${access.token}`,
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "capture_messages", arguments: { platform: "claude-code", sessionExternalId: "cc-1", items: [{ role, content }] } },
+        },
       });
+      assert.equal(res.statusCode, 200, res.body);
+      const result = JSON.parse(res.body).result;
+      assert.ok(!result.isError, res.body);
+      assert.deepEqual(result.content, [{ type: "text", text: "{}" }]);
+      return result.structuredContent as { inserted: number; skipped: number };
+    };
     const count = async () =>
       (await call("ali", "POST", "/v1/memories/search", { query: "kancatesti" })).body.length as number;
 
-    try {
-      // .mindcore.json yok → hiçbir şey gönderilmez
-      const projectDir = join(dir, "proje");
-      await (await import("node:fs/promises")).mkdir(projectDir);
-      assert.equal(await runHook(projectDir), "");
-      assert.equal(await count(), 0);
-
-      await writeFile(
-        join(projectDir, ".mindcore.json"),
-        JSON.stringify({ orgId: ids.org, projectId: ids.project, capture: "auto" }),
-      );
-      assert.equal(await runHook(projectDir), "");
-      assert.equal(await count(), 2); // kullanıcı + asistan metni; araç çıktısı ve düşünme yok
-
-      // İkinci çalıştırma kaldığı yerden devam eder, tekrar yazmaz
-      await runHook(projectDir);
-      assert.equal(await count(), 2);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    assert.deepEqual(await hook("user", "kancatesti nasıl çalışır?"), { inserted: 1, skipped: 0 }); // UserPromptSubmit
+    assert.deepEqual(await hook("assistant", "kancatesti yanıtı"), { inserted: 1, skipped: 0 }); // Stop
+    assert.deepEqual(await hook("assistant", "kancatesti yanıtı"), { inserted: 0, skipped: 1 }); // çift Stop
+    assert.deepEqual(await hook("assistant", ""), { inserted: 0, skipped: 1 });
+    assert.equal(await count(), 2);
   });
 });

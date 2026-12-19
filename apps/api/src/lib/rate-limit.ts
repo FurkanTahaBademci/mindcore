@@ -1,6 +1,13 @@
+import { createHash } from "node:crypto";
+
 /**
- * Bellek içi başarısız deneme sayacı (sabit pencere). Süreç başınadır: birden çok API
- * örneği çalıştırılırsa sınır örnek başına uygulanır (bkz. ARCHITECTURE "Bilinen sınırlamalar").
+ * Bellek içi sabit pencereli sayaç (başarısız deneme ya da istek sayısı). Süreç başınadır:
+ * birden çok API örneği çalıştırılırsa sınır örnek başına uygulanır (bkz. ARCHITECTURE
+ * "Bilinen sınırlamalar").
+ *
+ * Bellek güvenliği: anahtarlar kısa bir özet olarak saklanır (saldırganın gönderdiği uzun
+ * e-posta/IP metni bellekte tutulmaz) ve kayıt sayısı `maxEntries` ile sınırlıdır; dolduğunda
+ * en eski kayıt atılır (Map ekleme sırasını korur). Her işlem O(1); tarama yapılmaz.
  */
 export class FailureLimiter {
   private readonly entries = new Map<string, { count: number; resetAt: number }>();
@@ -8,30 +15,57 @@ export class FailureLimiter {
   constructor(
     private readonly max: number,
     private readonly windowMs: number,
+    private readonly maxEntries = 50_000,
   ) {}
 
-  isBlocked(key: string, now = Date.now()): boolean {
-    const e = this.entries.get(key);
-    if (!e) return false;
-    if (e.resetAt <= now) {
-      this.entries.delete(key);
-      return false;
-    }
-    return e.count >= this.max;
+  /** 16 baytlık SHA-256 özeti (base64url, 22 karakter). */
+  private static digest(key: string): string {
+    return createHash("sha256").update(key).digest("base64url").slice(0, 22);
   }
 
+  private live(k: string, now: number) {
+    const e = this.entries.get(k);
+    if (!e) return undefined;
+    if (e.resetAt <= now) {
+      this.entries.delete(k);
+      return undefined;
+    }
+    return e;
+  }
+
+  isBlocked(key: string, now = Date.now()): boolean {
+    const e = this.live(FailureLimiter.digest(key), now);
+    return e !== undefined && e.count >= this.max;
+  }
+
+  /** Sayacı bir artırır (başarısız deneme ya da yapılan istek). */
   fail(key: string, now = Date.now()): void {
-    const e = this.entries.get(key);
-    if (!e || e.resetAt <= now) this.entries.set(key, { count: 1, resetAt: now + this.windowMs });
-    else e.count++;
-    if (this.entries.size > 10_000) this.sweep(now);
+    const k = FailureLimiter.digest(key);
+    const e = this.live(k, now);
+    if (e) {
+      e.count++;
+      return;
+    }
+    if (this.entries.size >= this.maxEntries) {
+      // En eski kaydı at (Map ekleme sırası = en eski pencere başlangıcı).
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(k, { count: 1, resetAt: now + this.windowMs });
+  }
+
+  /** İsteği sayar ve sınır aşıldıysa true döner (istek başına sınır için). */
+  hit(key: string, now = Date.now()): boolean {
+    this.fail(key, now);
+    return (this.live(FailureLimiter.digest(key), now)?.count ?? 0) > this.max;
   }
 
   reset(key: string): void {
-    this.entries.delete(key);
+    this.entries.delete(FailureLimiter.digest(key));
   }
 
-  private sweep(now: number) {
-    for (const [k, e] of this.entries) if (e.resetAt <= now) this.entries.delete(k);
+  /** Test ve izleme için. */
+  get size(): number {
+    return this.entries.size;
   }
 }

@@ -9,6 +9,7 @@ import {
 import * as repo from "@mindcore/db";
 import { dummyPasswordHash, hashPassword, verifyPassword } from "../../lib/passwords.ts";
 import { FailureLimiter } from "../../lib/rate-limit.ts";
+import { revokeUserAccess } from "../../lib/revoke-access.ts";
 import { generateToken, hashToken, SESSION_TTL_MS } from "../../lib/session-cookie.ts";
 import type { AuthInfo } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
@@ -23,12 +24,37 @@ const invalidCredentials = () => new AppError(401, "invalid_credentials", "E-pos
 const invalidInvitation = () =>
   new AppError(404, "invitation_invalid", "Bağlantı geçersiz, kullanılmış ya da süresi dolmuş");
 
-/** Giriş hız sınırı: IP + e-posta başına 15 dakikada 10 başarısız deneme. */
-const LOGIN_MAX_FAILURES = 10;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const rateLimited = (message = "Çok fazla deneme. Lütfen daha sonra tekrar deneyin.") =>
+  new AppError(429, "rate_limited", message);
+
+const MINUTE = 60 * 1000;
+/**
+ * Hız sınırları (docs/WEB-API.md). Hepsi scrypt'ten ÖNCE kontrol edilir.
+ *  - giriş: IP başına dakikada 30 istek (e-postadan bağımsız)
+ *  - giriş: IP + e-posta başına 15 dakikada 10 başarısız deneme
+ *  - giriş: e-posta başına 15 dakikada 30 başarısız deneme (dağıtık tahmine karşı; kilitleme
+ *    silahı olmasın diye IP+e-posta sınırından gevşek tutuldu)
+ *  - şifre değişikliği: IP başına dakikada 10 istek, kullanıcı başına 15 dakikada 10 hatalı şifre
+ *  - davet bağlantısı (bakma + kabul): IP başına dakikada 30 istek
+ */
+export const LIMITS = {
+  loginPerIp: { max: 30, windowMs: MINUTE },
+  loginPerIpEmail: { max: 10, windowMs: 15 * MINUTE },
+  loginPerEmail: { max: 30, windowMs: 15 * MINUTE },
+  passwordPerIp: { max: 10, windowMs: MINUTE },
+  passwordPerUser: { max: 10, windowMs: 15 * MINUTE },
+  invitationPerIp: { max: 30, windowMs: MINUTE },
+} as const;
+
+const limiter = (l: { max: number; windowMs: number }) => new FailureLimiter(l.max, l.windowMs);
 
 export function authService({ db }: Deps) {
-  const limiter = new FailureLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+  const loginIp = limiter(LIMITS.loginPerIp);
+  const loginPair = limiter(LIMITS.loginPerIpEmail);
+  const loginEmail = limiter(LIMITS.loginPerEmail);
+  const passwordIp = limiter(LIMITS.passwordPerIp);
+  const passwordUser = limiter(LIMITS.passwordPerUser);
+  const invitationIp = limiter(LIMITS.invitationPerIp);
 
   async function startSession(userId: string, meta: ClientMeta) {
     const { token, hash } = generateToken();
@@ -47,18 +73,21 @@ export function authService({ db }: Deps) {
 
   return {
     async login(input: LoginInput, meta: ClientMeta) {
-      const key = `${meta.ip}|${input.email.toLowerCase()}`;
-      if (limiter.isBlocked(key)) {
-        throw new AppError(429, "rate_limited", "Çok fazla başarısız deneme. Lütfen daha sonra tekrar deneyin.");
+      const email = input.email.toLowerCase();
+      const pairKey = `${meta.ip}|${email}`;
+      if (loginIp.hit(meta.ip) || loginPair.isBlocked(pairKey) || loginEmail.isBlocked(email)) {
+        throw rateLimited("Çok fazla başarısız deneme. Lütfen daha sonra tekrar deneyin.");
       }
       const creds = await repo.findUserCredentials(db, { email: input.email });
       // Kullanıcı yoksa da scrypt çalışır: yanıt süresinden e-postanın varlığı anlaşılmasın.
       const ok = await verifyPassword(input.password, creds?.passwordHash ?? (await dummyPasswordHash()));
       if (!creds?.passwordHash || !ok) {
-        limiter.fail(key);
+        loginPair.fail(pairKey);
+        loginEmail.fail(email);
         throw invalidCredentials();
       }
-      limiter.reset(key);
+      // E-posta sayacı sıfırlanmaz: saldırgan, gerçek kullanıcının girişiyle sayacı temizleyemesin.
+      loginPair.reset(pairKey);
       if (creds.user.status === "suspended") throw new AccountSuspended();
       if (creds.user.status !== "active") throw invalidCredentials();
       const user = await repo.touchUserLogin(db, creds.user.id);
@@ -70,20 +99,27 @@ export function authService({ db }: Deps) {
     },
 
     /** Şifreyi değiştirir; mevcut oturum dışındaki tüm web oturumları iptal edilir. */
-    async changePassword(auth: AuthInfo, input: ChangePasswordInput) {
+    async changePassword(auth: AuthInfo, input: ChangePasswordInput, meta: ClientMeta) {
+      if (passwordIp.hit(meta.ip) || passwordUser.isBlocked(auth.user.id)) throw rateLimited();
       const creds = await repo.findUserCredentials(db, { id: auth.user.id });
       const ok = await verifyPassword(input.currentPassword, creds?.passwordHash ?? (await dummyPasswordHash()));
-      if (!creds?.passwordHash || !ok) throw new BadRequest("Mevcut şifre hatalı");
+      if (!creds?.passwordHash || !ok) {
+        passwordUser.fail(auth.user.id);
+        throw new BadRequest("Mevcut şifre hatalı");
+      }
+      passwordUser.reset(auth.user.id);
       await repo.setUserPassword(db, auth.user.id, await hashPassword(input.newPassword));
       await repo.revokeUserWebSessions(db, auth.user.id, auth.sessionId);
     },
 
-    async getInvitation(token: string) {
+    async getInvitation(token: string, meta: ClientMeta) {
+      if (invitationIp.hit(meta.ip)) throw rateLimited();
       const inv = await findUsableInvitation(token);
       return { email: inv.email, displayName: inv.displayName, kind: inv.kind, expiresAt: inv.expiresAt };
     },
 
     async acceptInvitation(token: string, input: AcceptInvitationInput, meta: ClientMeta) {
+      if (invitationIp.hit(meta.ip)) throw rateLimited();
       const inv = await findUsableInvitation(token);
       const passwordHash = await hashPassword(input.password);
       // Tek kullanımlık: aynı anda iki kabulden yalnızca biri geçer.
@@ -98,7 +134,9 @@ export function authService({ db }: Deps) {
         if (inv.orgId) await repo.upsertOrgMember(db, inv.orgId, user.id, "member");
         else await createPersonalOrg(db, user);
       } else {
-        await repo.revokeUserWebSessions(db, user.id);
+        // Şifre sıfırlama: hesabın ele geçirilmiş olabileceği varsayılır; tüm web oturumları,
+        // API anahtarları ve MCP OAuth izinleri iptal edilir.
+        await revokeUserAccess(db, user.id, { webSessions: true, apiKeys: true, oauth: true });
       }
       user = await repo.touchUserLogin(db, user.id);
       return { user, token: await startSession(user.id, meta) };

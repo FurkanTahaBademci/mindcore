@@ -3,10 +3,14 @@ import { z } from "zod";
 import { AcceptInvitationInput, ChangePasswordInput, LoginInput } from "@mindcore/core";
 import { parse } from "../../lib/validate.ts";
 import { clearedSessionCookie, sessionCookie } from "../../lib/session-cookie.ts";
+import { requireSession } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
 import { authService, type ClientMeta } from "./service.ts";
 
 const TokenParam = z.object({ token: z.string().min(1).max(200) });
+
+/** Kimlik uçlarının gövdesi küçüktür; 10 MiB'lık genel sınır yerine 16 KiB. */
+const small = { bodyLimit: 16 * 1024 };
 
 const clientMeta = (req: FastifyRequest): ClientMeta => ({
   ip: req.ip,
@@ -22,14 +26,16 @@ export function authModules(deps: Deps): { publicRoutes: FastifyPluginAsync; pro
   const secure = deps.config.sessionCookieSecure;
 
   const publicRoutes: FastifyPluginAsync = async (app) => {
-    app.post("/v1/auth/login", async (req, reply) => {
+    app.post("/v1/auth/login", small, async (req, reply) => {
       const { user, token } = await svc.login(parse(LoginInput, req.body), clientMeta(req));
       return reply.header("set-cookie", sessionCookie(token, secure)).send({ user });
     });
 
-    app.get("/v1/auth/invitations/:token", (req) => svc.getInvitation(parse(TokenParam, req.params).token));
+    app.get("/v1/auth/invitations/:token", (req) =>
+      svc.getInvitation(parse(TokenParam, req.params).token, clientMeta(req)),
+    );
 
-    app.post("/v1/auth/invitations/:token/accept", async (req, reply) => {
+    app.post("/v1/auth/invitations/:token/accept", small, async (req, reply) => {
       const { user, token } = await svc.acceptInvitation(
         parse(TokenParam, req.params).token,
         parse(AcceptInvitationInput, req.body),
@@ -45,8 +51,9 @@ export function authModules(deps: Deps): { publicRoutes: FastifyPluginAsync; pro
       return reply.header("set-cookie", clearedSessionCookie(secure)).status(204).send();
     });
 
-    app.post("/v1/auth/password", async (req, reply) => {
-      await svc.changePassword(req.auth, parse(ChangePasswordInput, req.body));
+    app.post("/v1/auth/password", small, async (req, reply) => {
+      requireSession(req);
+      await svc.changePassword(req.auth, parse(ChangePasswordInput, req.body), clientMeta(req));
       return reply.status(204).send();
     });
   };

@@ -40,6 +40,12 @@ const Slug = z
   .max(64)
   .regex(/^[a-z0-9][a-z0-9-]*$/, "küçük harf, rakam ve '-' kullanılabilir");
 
+/**
+ * E-posta: RFC 5321 üst sınırı 254. Uzunluk biçim denetiminden önce kontrol edilir (pipe),
+ * böylece aşırı uzun girdi regex'e hiç girmez.
+ */
+export const Email = z.string().max(254).pipe(z.email());
+
 export const CreateOrgInput = z.object({
   name: z.string().min(1).max(120),
   slug: Slug,
@@ -47,7 +53,7 @@ export const CreateOrgInput = z.object({
 export type CreateOrgInput = z.infer<typeof CreateOrgInput>;
 
 export const AddOrgMemberInput = z.object({
-  email: z.email(),
+  email: Email,
   role: OrgRole.default("member"),
 });
 export type AddOrgMemberInput = z.infer<typeof AddOrgMemberInput>;
@@ -126,7 +132,7 @@ export type ContextInput = z.infer<typeof ContextInput>;
 export const Password = z.string().min(10, "Şifre en az 10 karakter olmalı").max(256);
 
 export const LoginInput = z.object({
-  email: z.email(),
+  email: Email,
   // Girişte kural uygulanmaz: eski/kısa şifre de "geçersiz kimlik" olarak döner.
   password: z.string().min(1).max(256),
 });
@@ -152,7 +158,7 @@ export const AdminUpdateUserInput = z.object({
 export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserInput>;
 
 export const CreateInvitationInput = z.object({
-  email: z.email(),
+  email: Email,
   displayName: z.string().trim().min(1).max(120).optional(),
   isAdmin: z.boolean().optional(),
   orgId: z.uuid().optional(),

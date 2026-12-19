@@ -38,14 +38,16 @@ export function identityService({ db }: Deps) {
       return repo.listOrgMembers(db, orgId);
     },
 
-    /** Faz 1: kullanıcı önceden kayıtlı olmalı. Davet akışı Faz 2'de. */
+    /** Kullanıcı önceden kayıtlı ve etkin olmalı; yeni kişiler yönetim panelinden davet edilir. */
     async addMember(ctx: AccessContext, orgId: string, input: AddOrgMemberInput) {
       assertOrgAdmin(ctx, orgId);
       if (input.role === "owner" && ctx.orgs.get(orgId) !== "owner") {
         throw new Forbidden("Yalnızca owner başka bir owner atayabilir");
       }
+      // Yanıt "böyle kullanıcı yok" ile "eklenemez" durumlarını ayırmaz (e-posta keşfine karşı);
+      // yalnızca etkin hesaplar eklenebilir.
       const user = await repo.findUserByEmail(db, input.email);
-      if (!user) throw new NotFound("Bu e-posta ile kayıtlı kullanıcı yok");
+      if (!user || user.status !== "active") throw new NotFound("Kullanıcı eklenemedi");
       await repo.upsertOrgMember(db, orgId, user.id, input.role);
       return { userId: user.id, role: input.role };
     },

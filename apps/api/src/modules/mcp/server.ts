@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { BadRequest, MemoryKind, Scope, SearchMode, type AccessContext } from "@mindcore/core";
+import { CaptureMessagesInput, CaptureMessagesOutput, captureMessages } from "./capture.ts";
 import type { Deps } from "../../deps.ts";
 import { memoryService } from "../memory/service.ts";
 import { projectsService } from "../projects/service.ts";
@@ -105,6 +106,25 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
         items: [{ ...item, scope: item.scope ?? "personal", tags: item.tags ?? [], metadata: {} }],
       });
       return json({ saved: res.ids, redactions: res.redactions });
+    },
+  );
+
+  server.registerTool(
+    "capture_messages",
+    {
+      title: "Konuşma mesajlarını kaydet (otomatik kayıt kancaları)",
+      description:
+        "Yalnızca istemci tarafı otomatik kayıt kancaları içindir (Claude Code, Codex, Cursor eklentileri); " +
+        "model bunu çağırmamalı — tek bir bilgiyi kaydetmek için save_memory kullanın. " +
+        "REST /v1/memories/batch ile aynı kurallar: gizli bilgi maskeleme ve tekilleştirme. " +
+        "Metin çıktısı her zaman '{}'; sayılar structuredContent içindedir.",
+      inputSchema: CaptureMessagesInput,
+      outputSchema: CaptureMessagesOutput,
+    },
+    async (args) => {
+      const counts = await captureMessages(deps, ctx, args);
+      // Kanca çıktısı modele eklenebileceğinden metin boş nesnedir; düzyazı döndürülmez.
+      return { content: [{ type: "text" as const, text: "{}" }], structuredContent: counts };
     },
   );
 

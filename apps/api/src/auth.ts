@@ -1,11 +1,11 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AccountSuspended, AppError, Unauthorized, type AccessContext } from "@mindcore/core";
-import { findUserByApiKeyHash, findWebSession, loadAccessContext, touchWebSession, type User } from "@mindcore/db";
+import { findUserByApiKeyHash, findUserByOAuthAccessToken, findWebSession, loadAccessContext, touchWebSession, type User } from "@mindcore/db";
 import { hashApiKey } from "./lib/api-keys.ts";
+import { OAUTH_ACCESS_PREFIX, sha256Hex } from "./lib/oauth-tokens.ts";
 import {
   hashToken,
-  readCookie,
-  SESSION_COOKIE,
+  readSessionToken,
   SESSION_TOUCH_MS,
   SESSION_TTL_MS,
   sessionCookie,
@@ -32,7 +32,7 @@ export const CSRF_VALUE = "mindcore-web";
 /**
  * İki yoldan kimlik doğrular:
  *  - "Authorization: Bearer mc_…" (eklentiler, MCP, betikler) — başlık varsa yalnızca bu denenir;
- *  - mc_session çerezi (web paneli) — GET/HEAD dışındaki isteklerde CSRF başlığı zorunlu.
+ *  - oturum çerezi (web paneli; üretimde __Host-mc_session, yerelde mc_session) — GET/HEAD dışındaki isteklerde CSRF başlığı zorunlu.
  * Askıdaki kullanıcı her iki yolda da 403 account_suspended alır.
  */
 export function authHook(deps: Deps) {
@@ -44,10 +44,17 @@ export function authHook(deps: Deps) {
     if (header !== undefined) {
       const token = header.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
       if (!token) throw new Unauthorized("Authorization: Bearer <api-anahtarı> gerekli");
-      user = await findUserByApiKeyHash(deps.db, hashApiKey(token));
-      if (!user) throw new Unauthorized("Geçersiz veya iptal edilmiş API anahtarı");
+      if (token.startsWith(OAUTH_ACCESS_PREFIX)) {
+        // OAuth erişim belirteçleri (mco_) yalnızca /mcp'de geçerlidir (docs/MCP-OAUTH.md).
+        if (req.routeOptions.url !== "/mcp") throw new Unauthorized("OAuth erişim belirteci yalnızca /mcp için geçerlidir");
+        user = await findUserByOAuthAccessToken(deps.db, sha256Hex(token), `${deps.config.publicUrl}/mcp`);
+        if (!user) throw new Unauthorized("Geçersiz, süresi dolmuş veya iptal edilmiş erişim belirteci");
+      } else {
+        user = await findUserByApiKeyHash(deps.db, hashApiKey(token));
+        if (!user) throw new Unauthorized("Geçersiz veya iptal edilmiş API anahtarı");
+      }
     } else {
-      const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+      const token = readSessionToken(req.headers.cookie, deps.config.sessionCookieSecure);
       if (!token) throw new Unauthorized("Oturum açın veya Authorization: Bearer <api-anahtarı> gönderin");
       const session = await findWebSession(deps.db, hashToken(token));
       if (!session) throw new Unauthorized("Oturum geçersiz veya süresi dolmuş");
@@ -67,4 +74,14 @@ export function authHook(deps: Deps) {
     if (user.status !== "active") throw new Unauthorized("Hesap henüz etkinleştirilmemiş");
     req.auth = { user, access: await loadAccessContext(deps.db, user.id), sessionId };
   };
+}
+
+/**
+ * Hesap ve yetki yönetimi (yönetim uçları, şifre değişikliği, API anahtarı oluşturma/iptal)
+ * yalnızca web oturumuyla yapılır. Sızan bir API anahtarı (ya da MCP belirteci) bu yetkileri taşımaz.
+ */
+export function requireSession(req: FastifyRequest): void {
+  if (!req.auth?.sessionId) {
+    throw new AppError(403, "session_required", "Bu işlem yalnızca web panelinde oturum açarak yapılabilir");
+  }
 }

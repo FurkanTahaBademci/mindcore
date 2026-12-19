@@ -1,5 +1,6 @@
 import {
   AppError,
+  assertOrgAdmin,
   BadRequest,
   Forbidden,
   NotFound,
@@ -7,8 +8,12 @@ import {
   type CreateInvitationInput,
 } from "@mindcore/core";
 import * as repo from "@mindcore/db";
+import type { AuthInfo } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
+import { revokeUserAccess } from "../../lib/revoke-access.ts";
 import { inviteUser, issueResetLink } from "../auth/invitations.ts";
+
+const lastAdmin = () => new AppError(409, "last_admin", "Sistemde en az bir etkin yönetici kalmalı");
 
 /** Platform yönetimi: org rollerinden bağımsız, yalnızca isAdmin kullanıcılar. */
 export function adminService({ db, config }: Deps) {
@@ -37,19 +42,25 @@ export function adminService({ db, config }: Deps) {
       // Etkin admin sayısını sıfıra düşürecek değişiklik reddedilir.
       const losesAdmin =
         target.isAdmin && target.status === "active" && (input.isAdmin === false || input.status === "suspended");
-      if (losesAdmin && (await repo.countActiveAdmins(db)) <= 1) {
-        throw new AppError(409, "last_admin", "Sistemde en az bir etkin yönetici kalmalı");
-      }
+      if (losesAdmin && (await repo.countActiveAdmins(db)) <= 1) throw lastAdmin();
       if (target.id === actor.id && (input.isAdmin === false || input.status === "suspended")) {
         throw new AppError(400, "self_action", "Kendi hesabınızı askıya alamaz ya da yönetici yetkinizi kaldıramazsınız");
       }
-      // Askıya alma oturumları silmez: auth kancası her istekte durumu kontrol eder (403 account_suspended).
-      return { user: (await repo.updateUser(db, userId, input))! };
+      // Yukarıdaki kontrol hızlı yol; asıl koruma kilitli transaction'da yeniden yapılır (yarış durumu).
+      const user = await repo.updateUserKeepingAdmin(db, userId, input);
+      if (user === "last_admin") throw lastAdmin();
+      if (!user) throw new NotFound("Kullanıcı bulunamadı");
+      // Askıya alma: tüm web oturumları ve MCP OAuth izinleri hemen iptal edilir. API anahtarları
+      // korunur (auth kancası askıdaki hesabı zaten 403 account_suspended ile reddeder).
+      if (input.status === "suspended") await revokeUserAccess(db, userId, { webSessions: true, oauth: true });
+      return { user };
     },
 
-    async createInvitation(actor: repo.User, input: CreateInvitationInput) {
+    async createInvitation({ user: actor, access }: AuthInfo, input: CreateInvitationInput) {
       assertAdmin(actor);
-      if (input.orgId && !(await repo.getOrg(db, input.orgId))) throw new NotFound("Organizasyon bulunamadı");
+      // Davetliyi bir org'a katmak o org'un yönetimi demektir: platform admini olmak yetmez,
+      // org'da owner/admin olmak gerekir (yoksa 403 forbidden).
+      if (input.orgId) assertOrgAdmin(access, input.orgId);
       const { invitation, url } = await inviteUser(db, config.publicUrl, { ...input, invitedBy: actor.id });
       return {
         invitation: { id: invitation.id, email: invitation.email, kind: invitation.kind, expiresAt: invitation.expiresAt },
@@ -71,6 +82,12 @@ export function adminService({ db, config }: Deps) {
       assertAdmin(actor);
       const target = await repo.findUserById(db, userId);
       if (!target) throw new NotFound("Kullanıcı bulunamadı");
+      // Bir admin başka bir adminin hesabını sıfırlama bağlantısıyla ele geçiremesin.
+      if (target.isAdmin && target.id !== actor.id) {
+        throw new Forbidden(
+          "Başka bir yöneticinin şifre sıfırlama bağlantısı panelden üretilemez; sunucuda 'mindcore-admin invite-link' komutunu kullanın",
+        );
+      }
       const { invitation, url } = await issueResetLink(db, config.publicUrl, target, actor.id);
       return { url, expiresAt: invitation.expiresAt };
     },

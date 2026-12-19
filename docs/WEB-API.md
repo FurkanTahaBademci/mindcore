@@ -8,12 +8,17 @@ Panel API ile **aynı alan adında** çalışır (`https://<alan>/` → SPA, `/v
 | Yol | Kim kullanır | Nasıl |
 |---|---|---|
 | API anahtarı | Eklentiler, MCP, betikler | `Authorization: Bearer mc_…` (değişmedi) |
-| Oturum çerezi | Web paneli | `mc_session` çerezi: `HttpOnly; SameSite=Strict; Path=/; Secure` (geliştirmede `SESSION_COOKIE_SECURE=false`) |
+| Oturum çerezi | Web paneli | Üretimde `__Host-mc_session` çerezi: `HttpOnly; SameSite=Strict; Path=/; Secure` (Domain yok). Yerel http geliştirmede (`SESSION_COOKIE_SECURE=false`) ad `mc_session`, Secure yok. Sunucu yalnızca yapılandırılmış adı okur. |
 
 - Çerezle gelen **GET dışındaki** her istek `x-requested-with: mindcore-web` başlığı taşımalıdır; yoksa `403 csrf`.
   (Bearer anahtarıyla gelen isteklerde bu başlık aranmaz.)
 - Oturum belirteci rastgele 32 bayttır; veritabanında yalnızca SHA-256 özeti tutulur. Ömür 30 gün, kayan.
-- **Askıdaki (`suspended`) kullanıcının** çerezi de API anahtarları da (MCP dahil) `403 account_suspended` alır.
+- **Askıdaki (`suspended`) kullanıcının** API anahtarları ve MCP istekleri `403 account_suspended` alır.
+  Askıya alma anında kullanıcının **tüm web oturumları ve MCP OAuth izinleri/belirteçleri iptal edilir**
+  (yeniden etkinleştirilince yeniden giriş/bağlantı gerekir). API anahtarları iptal edilmez; askı kalkınca yeniden çalışır.
+- **Hesap ve yetki yönetimi yalnızca web oturumuyla** yapılır: `/v1/admin/*`, `POST /v1/auth/password`,
+  `POST /v1/api-keys` ve `DELETE /v1/api-keys/:id` Bearer (API anahtarı ya da OAuth belirteci) ile çağrılırsa
+  `403 session_required` döner. Bearer ile diğer her şey (hafıza, bağlam, projeler, `GET /v1/me`, `GET /v1/api-keys`, MCP) çalışır.
 - `invited` durumundaki kullanıcı giriş yapamaz (şifresi yoktur).
 
 ## Hesap durumları
@@ -39,40 +44,66 @@ Ayrıca platform yöneticisi bayrağı: `isAdmin: boolean` (org rollerinden bağ
 
 | Metot | Yol | Gövde | Yanıt |
 |---|---|---|---|
-| POST | `/v1/auth/login` (kimliksiz) | `{ email, password }` | `200 { user }` + çerez. Hatalar: `401 invalid_credentials` (e-posta/şifre ayrımı yapılmaz), `403 account_suspended`, `429 rate_limited` |
+| POST | `/v1/auth/login` (kimliksiz) | `{ email (≤254), password (≤256) }` | `200 { user }` + çerez. Hatalar: `401 invalid_credentials` (e-posta/şifre ayrımı yapılmaz), `403 account_suspended`, `429 rate_limited` |
 | POST | `/v1/auth/logout` | — | `204`, çerez silinir, oturum iptal |
-| GET | `/v1/auth/invitations/:token` (kimliksiz) | — | `200 { email, displayName, kind: "invite"\|"reset", expiresAt }`; geçersiz/kullanılmış/süresi dolmuş → `404 invitation_invalid` |
-| POST | `/v1/auth/invitations/:token/accept` (kimliksiz) | `{ displayName?, password }` | `200 { user }` + çerez. Davet: kullanıcı `active` olur. Sıfırlama: şifre değişir, kullanıcının diğer oturumları iptal edilir |
-| POST | `/v1/auth/password` | `{ currentPassword, newPassword }` | `204`; diğer oturumlar iptal |
+| GET | `/v1/auth/invitations/:token` (kimliksiz) | — | `200 { email, displayName, kind: "invite"\|"reset", expiresAt }`; geçersiz/kullanılmış/süresi dolmuş → `404 invitation_invalid`; `429 rate_limited` |
+| POST | `/v1/auth/invitations/:token/accept` (kimliksiz) | `{ displayName?, password }` | `200 { user }` + çerez. Davet: kullanıcı `active` olur. Sıfırlama: şifre değişir; kullanıcının **tüm web oturumları, tüm API anahtarları ve tüm MCP OAuth izinleri** iptal edilir; `429 rate_limited` |
+| POST | `/v1/auth/password` (yalnızca web oturumu) | `{ currentPassword, newPassword }` | `204`; diğer web oturumları iptal (API anahtarları ve OAuth izinleri korunur). `400` hatalı mevcut şifre, `403 session_required`, `429 rate_limited` |
 
 Şifre kuralı: en az 10 karakter. Hash: Node `crypto.scrypt` (ek bağımlılık yok), sabit zamanlı karşılaştırma.
-Giriş hız sınırı: IP + e-posta başına 15 dakikada 10 başarısız deneme.
+Aynı anda en fazla 4 scrypt çalışır; dolu olduğunda istek kuyruğa alınmaz, `429 rate_limited` döner.
+Kimlik uçlarının gövdesi en fazla 16 KiB (aşılırsa `413`).
 
-## Yönetim uçları (`isAdmin` gerekir, yoksa `403 forbidden`)
+Hız sınırları (bellek içi, süreç başına; hepsi şifre özetinden önce kontrol edilir, aşılırsa `429 rate_limited`):
+
+| Uç | Sınır |
+|---|---|
+| `POST /v1/auth/login` | IP başına dakikada 30 istek (e-postadan bağımsız) |
+| `POST /v1/auth/login` | IP + e-posta başına 15 dakikada 10 başarısız deneme (başarılı giriş sıfırlar) |
+| `POST /v1/auth/login` | E-posta başına 15 dakikada 30 başarısız deneme (dağıtık tahmine karşı; başarılı giriş sıfırlamaz) |
+| `POST /v1/auth/password` | IP başına dakikada 10 istek; kullanıcı başına 15 dakikada 10 hatalı mevcut şifre |
+| `GET /v1/auth/invitations/:token`, `POST …/accept` | IP başına dakikada 30 istek (ikisi ortak) |
+
+IP: `TRUST_PROXY=true` iken yalnızca geri döngüden (127.0.0.1 / ::1, yani aynı makinedeki Caddy) gelen
+`X-Forwarded-For` değerine güvenilir; Caddy bu başlığı gerçek istemci IP'siyle (Cloudflare `CF-Connecting-IP`) ezer.
+
+Loglar: istek URL'sindeki davet/sıfırlama belirteci (`/v1/auth/invitations/[gizli]`), `/oauth/*` yollarının
+sorgu dizgisi ve diğer yollardaki `code`, `code_verifier`, `refresh_token`, `access_token`, `token`, `state`
+vb. sorgu değerleri maskelenir; `authorization` ve `cookie` başlıkları yazılmaz.
+
+## Yönetim uçları (`isAdmin` gerekir, yoksa `403 forbidden`; yalnızca web oturumu, yoksa `403 session_required`)
 
 | Metot | Yol | Gövde | Yanıt |
 |---|---|---|---|
 | GET | `/v1/admin/stats` | — | `{ users: { total, active, invited, suspended, admins }, orgs, projects, memories, apiKeys }` |
 | GET | `/v1/admin/users` | — | `{ users: [User & { apiKeyCount, memoryCount }] }` |
-| PATCH | `/v1/admin/users/:id` | `{ status?: "active"\|"suspended", isAdmin?: boolean, displayName?: string }` | `{ user }`. Kendini askıya alamaz / kendi admin yetkisini kaldıramaz; son admin korunur → `409 last_admin` / `400 self_action` |
-| POST | `/v1/admin/invitations` | `{ email, displayName?, isAdmin?: boolean, orgId?: uuid }` | `201 { invitation: { id, email, kind, expiresAt }, url }`. `orgId` verilirse kabulde o org'a `member` olarak katılır, yoksa kişisel org açılır. Kullanıcı `invited` durumunda hemen oluşturulur. Zaten `active` olan e-posta → `409 conflict` |
+| PATCH | `/v1/admin/users/:id` | `{ status?: "active"\|"suspended", isAdmin?: boolean, displayName?: string }` | `{ user }`. Kendini askıya alamaz / kendi admin yetkisini kaldıramaz; son admin korunur (eşzamanlı isteklerde de: kilitli transaction) → `409 last_admin` / `400 self_action`. `status: "suspended"` kullanıcının web oturumlarını ve OAuth izinlerini hemen iptal eder |
+| POST | `/v1/admin/invitations` | `{ email (≤254), displayName?, isAdmin?: boolean, orgId?: uuid }` | `201 { invitation: { id, email, kind, expiresAt }, url }`. `orgId` verilirse çağıran admin o org'un `owner`/`admin`'i olmalı (değilse ya da org yoksa `403 forbidden`); kabulde o org'a `member` olarak katılır, `orgId` yoksa kişisel org açılır. Kullanıcı `invited` durumunda hemen oluşturulur. Zaten `active` olan e-posta → `409 conflict` |
 | GET | `/v1/admin/invitations` | — | `{ invitations: [{ id, email, kind, createdAt, expiresAt, invitedBy: { id, displayName } }] }` (yalnızca bekleyenler) |
 | DELETE | `/v1/admin/invitations/:id` | — | `204` (geri al) |
-| POST | `/v1/admin/users/:id/reset-link` | — | `201 { url, expiresAt }` (şifre sıfırlama bağlantısı, 24 saat) |
+| POST | `/v1/admin/users/:id/reset-link` | — | `201 { url, expiresAt }` (şifre sıfırlama bağlantısı, 24 saat). Hedef **başka bir admin** ise `403 forbidden` — admin sıfırlaması yalnızca sunucuda `mindcore-admin invite-link` ile yapılır |
 
 Davet bağlantısı: `${PUBLIC_URL}/invite/<token>` (sıfırlama da aynı sayfayı kullanır, `kind` ile ayrılır).
 Davet ömrü 7 gün, sıfırlama 24 saat; tek kullanımlık; belirtecin yalnızca SHA-256 özeti saklanır.
 E-posta gönderimi yok: admin bağlantıyı panelden kopyalayıp iletir.
 
+## Mevcut uçlarda değişiklik
+
+- `POST /v1/orgs/:id/members` (org owner/admin): kullanıcı yoksa ya da etkin değilse (davetli/askıda) aynı yanıt
+  `404 not_found` "Kullanıcı eklenemedi" döner; e-postanın kayıtlı olup olmadığı yanıttan ayırt edilemez.
+- Eşleşmeyen rota: `404 { error: "not_found", message: "Bulunamadı" }`.
+
 ## Hata biçimi
 
 Mevcut biçim korunur: `{ "error": "<kod>", "message": "<Türkçe açıklama>" }`.
+Kimlikle ilgili kodlar: `unauthorized`, `invalid_credentials`, `csrf`, `account_suspended`, `session_required`,
+`forbidden`, `rate_limited`, `invitation_invalid`, `last_admin`, `self_action`.
 
 ## Yönetim CLI eklemeleri
 
 ```bash
 mindcore-admin make-admin  --email a@b.com          # platform admini yap (ilk admin için)
-mindcore-admin invite-link --email a@b.com [--admin] # davet/sıfırlama bağlantısı üret (kullanıcı yoksa davet eder)
+mindcore-admin invite-link --email a@b.com [--admin] # davet/sıfırlama bağlantısı üret (kullanıcı yoksa davet eder; admin hesapları için de çalışır)
 ```
 
 ## Ortam değişkenleri
@@ -80,5 +111,6 @@ mindcore-admin invite-link --email a@b.com [--admin] # davet/sıfırlama bağlan
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
 | `PUBLIC_URL` | `http://localhost:5173` | Davet bağlantılarının kökü |
-| `SESSION_COOKIE_SECURE` | `true` | Geliştirmede `false` |
-| `TRUST_PROXY` | `false` | Caddy arkasında `true` (gerçek IP hız sınırı için) |
+| `SESSION_COOKIE_SECURE` | `true` | `true`: çerez adı `__Host-mc_session` + Secure. Yerel http geliştirmede `false` (ad `mc_session`) |
+| `TRUST_PROXY` | `false` | Caddy aynı makinede arkasındaysa `true`: yalnızca 127.0.0.1/::1'den gelen `X-Forwarded-For`'a güvenilir |
+| `HOST` | `0.0.0.0` | Üretimde `127.0.0.1` (yalnızca Caddy erişsin; `.env`'de ayarlı) |

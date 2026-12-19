@@ -97,6 +97,41 @@ export async function countActiveAdmins(db: Db): Promise<number> {
   return rows[0].n;
 }
 
+/**
+ * Yönetici güncellemesini "son etkin admin" korumasıyla atomik yapar: etkin adminler
+ * FOR UPDATE ile kilitlenir, sayım ve güncelleme aynı transaction'da yapılır. Böylece iki
+ * yönetici aynı anda birbirini düşürse bile en az bir etkin admin kalır.
+ * Değişiklik son etkin admini kaldıracaksa "last_admin", kullanıcı yoksa null döner.
+ */
+export async function updateUserKeepingAdmin(
+  db: Db,
+  userId: string,
+  patch: { displayName?: string; status?: UserStatus; isAdmin?: boolean },
+): Promise<User | null | "last_admin"> {
+  const removesAdmin = patch.isAdmin === false || patch.status === "suspended";
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    if (removesAdmin) {
+      const { rows } = await client.query(
+        "SELECT id FROM users WHERE is_admin AND status = 'active' ORDER BY id FOR UPDATE",
+      );
+      if (rows.length <= 1 && rows.some((r) => r.id === userId)) {
+        await client.query("ROLLBACK");
+        return "last_admin";
+      }
+    }
+    const user = await updateUser(client as unknown as Db, userId, patch);
+    await client.query("COMMIT");
+    return user;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 /** Yönetim paneli listesi: kullanıcı + etkin anahtar ve hafıza sayısı. */
 export async function listUsersWithCounts(db: Db) {
   const { rows } = await db.query(
@@ -183,6 +218,15 @@ export async function revokeApiKey(
   );
 
   return rows.length > 0;
+}
+
+/** Kullanıcının tüm etkin API anahtarlarını iptal eder (şifre sıfırlamada). İptal edilen sayıyı döner. */
+export async function revokeUserApiKeys(db: Db, userId: string): Promise<number> {
+  const { rowCount } = await db.query(
+    "UPDATE api_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+    [userId],
+  );
+  return rowCount ?? 0;
 }
 
 export async function listApiKeys(db: Db, userId: string) {

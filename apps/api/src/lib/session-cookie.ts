@@ -1,6 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
 
+/** Yerel http geliştirmede kullanılan çerez adı (SESSION_COOKIE_SECURE=false). */
 export const SESSION_COOKIE = "mc_session";
+/**
+ * Üretimde (Secure) `__Host-` önekli ad: tarayıcı bu çerezi yalnızca Secure + Path=/ + Domain'siz
+ * kabul eder; alt alan adından ya da http'den üzerine yazılamaz.
+ */
+export const SECURE_SESSION_COOKIE = "__Host-mc_session";
+export const sessionCookieName = (secure: boolean) => (secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE);
+
+/** İstekteki oturum belirtecini yapılandırılmış çerez adından okur. */
+export const readSessionToken = (header: string | undefined, secure: boolean) =>
+  readCookie(header, sessionCookieName(secure));
 /** Kayan oturum ömrü. */
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** last_seen_at/expires_at her istekte değil, en fazla bu aralıkla yazılır. */
@@ -32,7 +43,7 @@ export function readCookie(header: string | undefined, name: string): string | u
 
 export function sessionCookie(token: string, secure: boolean): string {
   return [
-    `${SESSION_COOKIE}=${token}`,
+    `${sessionCookieName(secure)}=${token}`,
     "HttpOnly",
     "SameSite=Strict",
     "Path=/",
@@ -42,5 +53,5 @@ export function sessionCookie(token: string, secure: boolean): string {
 }
 
 export function clearedSessionCookie(secure: boolean): string {
-  return [`${SESSION_COOKIE}=`, "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=0", ...(secure ? ["Secure"] : [])].join("; ");
+  return [`${sessionCookieName(secure)}=`, "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=0", ...(secure ? ["Secure"] : [])].join("; ");
 }

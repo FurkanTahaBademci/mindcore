@@ -118,8 +118,23 @@ sorusu bu tablodan ölçülecektir.
 | PATCH | `/v1/admin/users/:id` | Durum (askıya al), admin bayrağı, ad |
 | GET/POST/DELETE | `/v1/admin/invitations` | Davet oluştur / listele / geri al |
 | POST | `/v1/admin/users/:id/reset-link` | Şifre sıfırlama bağlantısı (24 saat) |
+| GET | `/.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server` | OAuth keşif belgeleri (RFC 9728 / 8414; kimliksiz, CORS `*`) |
+| POST | `/oauth/register`, `/oauth/token`, `/oauth/revoke` | Dinamik istemci kaydı, belirteç, iptal (kimliksiz, IP başına hız sınırlı) |
+| GET | `/oauth/authorize` | Yetki isteği → `302 /connect/:id` (SPA onay ekranı) |
+| GET/POST | `/v1/oauth/requests/:id[/approve\|/deny]` | Onay ekranı (yalnızca web oturumu) |
+| GET/DELETE | `/v1/oauth/grants[/:id]` | Bağlı uygulamalar / bağlantıyı kes (yalnızca web oturumu) |
 
-**MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`.
+**MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`,
+`capture_messages` (yalnızca istemci kayıt kancaları için; metin çıktısı `{}`, sayılar `structuredContent`'te).
+
+### Tek tıkla MCP bağlantısı (OAuth 2.1)
+Sözleşme: [MCP-OAUTH.md](MCP-OAUTH.md). API hem yetkilendirme hem kaynak sunucusudur (`modules/oauth`,
+`lib/oauth-tokens.ts`, `repositories/oauth.ts`, migration `004_oauth.sql`). Kimliksiz `/mcp` isteği
+`401 + WWW-Authenticate: Bearer resource_metadata=…` alır; istemci keşif → dinamik kayıt → PKCE (S256) ile
+tarayıcıda panel onayı → `mco_` erişim (1 saat) / `mcr_` yenileme (90 gün, dönüşümlü; eski belirteç yeniden
+kullanılırsa izin tümden iptal) belirteçleri. `mco_` yalnızca `/mcp`'de geçerlidir, `/v1/*`'da 401. Onay ve
+bağlantı yönetimi yalnızca çerez oturumuyla yapılır. Hesap askıya alınınca veya şifre sıfırlanınca
+`revokeAllOAuthGrantsForUser` tüm bağlantıları kapatır. Kod/belirteçlerin yalnızca SHA-256 özeti saklanır.
 
 Ek uç: `GET /v1/embeddings/status` (kullanıcının kayıtlarının vektörleştirme durumu).
 Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `semantic`.
@@ -205,7 +220,7 @@ yazılmıştır; yalnızca davranışın doğru yönde olduğunu gösterir.
 
 ### Faz 3 — Güvenlik, ölçek, ölçüm
 - PostgreSQL Row Level Security ile ikinci savunma hattı.
-- OAuth 2.1 (MCP yetkilendirme belirtimi) ile anahtarsız bağlantı.
+- [x] OAuth 2.1 (MCP yetkilendirme belirtimi) ile anahtarsız bağlantı (tek tıkla, `docs/MCP-OAUTH.md`).
 - Kayıtların şifrelenmesi (org başına anahtar), saklama süresi ve tam silme (KVKK/GDPR).
 - Kota ve hız sınırlama (org başına).
 - Deney: aynı görevler için "tüm geçmiş" vs. "seçici bağlam" token ve doğruluk karşılaştırması;
@@ -231,6 +246,9 @@ yazılmıştır; yalnızca davranışın doğru yönde olduğunu gösterir.
   yeniden başlatmada sıfırlanır, birden çok API örneğinde örnek başına uygulanır. Ters vekil arkasında
   gerçek IP için `TRUST_PROXY=true` gerekir.
 - Kayıt kancası araç çağrılarını ve dosya değişikliklerini henüz göndermez.
+- OAuth: yalnızca dinamik istemci kaydı (DCR) var; Client ID Metadata Documents (MCP 2026-07-28'in önerdiği,
+  DCR'yi kullanımdan kaldırdığı yöntem) desteklenmiyor ve üst veride ilan edilmiyor — istemciler DCR'ye düşer.
+  Kayıt/belirteç hız sınırları da bellek içi ve süreç başınadır. Hiç kullanılmamış kayıtlı istemciler silinmez.
 - `retrieval_logs.project_tokens` yalnızca kayıt içeriklerini sayar; bağlamdaki kayıt başlıkları
   (tür, tarih, id) sayılmaz. Küçük projelerde gönderilen bağlam bu tabandan büyük çıkabilir.
   Deneyden önce karşılaştırma tabanı aynı biçimlendirmeyle hesaplanmalı.

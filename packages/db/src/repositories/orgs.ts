@@ -122,3 +122,18 @@ export async function isOrgMember(db: Db, orgId: string, userId: string): Promis
   ]);
   return (rowCount ?? 0) > 0;
 }
+
+/**
+ * Kullanıcının kişisel org'u: sahibi olduğu ve slug'ı kişisel org kuralıyla (`<e-posta>-<id ilk 6>`,
+ * bkz. identity/service.ts createPersonalOrg) biten org; yoksa sahibi olduğu en eski org.
+ */
+export async function findPersonalOrgId(db: Db, userId: string): Promise<string | null> {
+  const { rows } = await db.query(
+    `SELECT o.id FROM organizations o JOIN org_members m ON m.org_id = o.id
+     WHERE m.user_id = $1 AND m.role = 'owner'
+     ORDER BY (o.slug LIKE '%-' || left($1::text, 6)) DESC, o.created_at, o.id
+     LIMIT 1`,
+    [userId],
+  );
+  return rows[0]?.id ?? null;
+}

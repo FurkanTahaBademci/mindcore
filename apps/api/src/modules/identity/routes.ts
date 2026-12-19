@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AddOrgMemberInput, AddTeamMemberInput, CreateOrgInput, CreateTeamInput } from "@mindcore/core";
 import { IdParam, parse } from "../../lib/validate.ts";
+import { requireSession } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
 import { identityService } from "./service.ts";
 
@@ -29,11 +30,15 @@ export const identityModule =
     );
 
     app.get("/v1/api-keys", (req) => svc.listApiKeys(req.auth.access));
+    // Anahtar oluşturma/iptal yalnızca web oturumuyla: sızan bir anahtar kendini çoğaltamaz
+    // ya da sahibinin diğer anahtarlarını iptal edemez (403 session_required).
     app.post("/v1/api-keys", async (req, reply) => {
+      requireSession(req);
       const { name } = parse(z.object({ name: z.string().min(1).max(100) }), req.body);
       return reply.status(201).send(await svc.createApiKey(req.auth.access, name));
     });
     app.delete("/v1/api-keys/:id", async (req, reply) => {
+      requireSession(req);
       await svc.revokeApiKey(req.auth.access, parse(IdParam, req.params).id);
       return reply.status(204).send();
     });
