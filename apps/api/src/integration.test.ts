@@ -390,7 +390,12 @@ describe("MCP", () => {
 
     const tools = await mcp("ayse", "tools/list", {});
     const names = tools.result.tools.map((t: { name: string }) => t.name).sort();
-    assert.deepEqual(names, ["capture_messages", "get_context", "get_memory", "list_projects", "save_memory", "search_memory"]);
+    assert.deepEqual(names, [
+      "capture_messages",
+      // kod grafiği (mcp/code-tools.ts)
+      "code_explain", "code_graph_status", "code_grep", "code_impact", "code_path", "code_read", "code_search",
+      "get_context", "get_memory", "list_projects", "prepare_graph_upload", "save_memory", "search_memory",
+    ]);
 
     const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector" } });
     assert.ok(ctx.result.content[0].text.includes("PostgreSQL"), JSON.stringify(ctx));

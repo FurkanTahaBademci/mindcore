@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "mindcore",
+  "displayName": "MINDCORE",
+  "version": "0.3.0",
+  "description": "MINDCORE ortak hafıza: MCP (OAuth) üzerinden geçmiş kararları ve bağlamı getirir, önemli kararları kaydeder, kod grafiğini sorgular.",
+  "author": {
+    "name": "MINDCORE",
+    "url": "https://mindcore.oynasakya.com"
+  },
+  "homepage": "https://mindcore.oynasakya.com/connect",
+  "keywords": ["memory", "mcp", "context", "decisions", "code-graph"],
+  "suggestedPrompts": [
+    "Bu projede daha önce hangi kararları almıştık?",
+    "Bu göreve başlamadan önce MINDCORE'dan bağlamı getir",
+    "Az önce aldığımız kararı MINDCORE'a kaydet"
+  ]
+}

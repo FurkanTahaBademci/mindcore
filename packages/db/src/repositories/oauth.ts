@@ -11,6 +11,8 @@ export interface OAuthClient {
   name: string;
   uri: string | null;
   redirectUris: string[];
+  /** 'dcr': dinamik kayıt (mcc_…); 'cimd': client_id = üst veri belgesi adresi. */
+  kind: "dcr" | "cimd";
   createdAt: Date;
 }
 
@@ -19,6 +21,7 @@ const mapClient = (r: any): OAuthClient => ({
   name: r.name,
   uri: r.uri ?? null,
   redirectUris: r.redirect_uris,
+  kind: r.kind ?? "dcr",
   createdAt: r.created_at,
 });
 
@@ -34,6 +37,27 @@ export async function createOAuthClient(
   return mapClient(rows[0]);
 }
 
+/**
+ * Client ID Metadata Document ile gelen istemciyi kaydeder ya da belgeden günceller.
+ * Yalnızca 'cimd' kayıtları güncellenir (bir DCR kaydının üzerine asla yazılmaz).
+ */
+export async function upsertCimdOAuthClient(
+  db: Db,
+  c: { clientId: string; name: string; uri?: string | null; redirectUris: string[] },
+): Promise<OAuthClient | null> {
+  const { rows } = await db.query(
+    `INSERT INTO oauth_clients(client_id, name, uri, redirect_uris, kind, metadata_fetched_at)
+     VALUES ($1, $2, $3, $4, 'cimd', now())
+     ON CONFLICT (client_id) DO UPDATE
+       SET name = EXCLUDED.name, uri = EXCLUDED.uri, redirect_uris = EXCLUDED.redirect_uris,
+           metadata_fetched_at = now()
+       WHERE oauth_clients.kind = 'cimd'
+     RETURNING *`,
+    [c.clientId, c.name, c.uri ?? null, c.redirectUris],
+  );
+  return rows[0] ? mapClient(rows[0]) : null;
+}
+
 export async function findOAuthClient(db: Db, clientId: string): Promise<OAuthClient | null> {
   const { rows } = await db.query("SELECT * FROM oauth_clients WHERE client_id = $1", [clientId]);
   return rows[0] ? mapClient(rows[0]) : null;
@@ -46,6 +70,7 @@ export interface OAuthRequest {
   clientId: string;
   clientName: string;
   clientUri: string | null;
+  clientKind: "dcr" | "cimd";
   redirectUri: string;
   codeChallenge: string;
   state: string | null;
@@ -60,6 +85,7 @@ const mapRequest = (r: any): OAuthRequest => ({
   clientId: r.client_id,
   clientName: r.client_name,
   clientUri: r.client_uri ?? null,
+  clientKind: r.client_kind ?? "dcr",
   redirectUri: r.redirect_uri,
   codeChallenge: r.code_challenge,
   state: r.state ?? null,
@@ -95,7 +121,7 @@ export async function claimOAuthRequest(db: Db, id: string, userId: string): Pro
        WHERE id = $1 AND (user_id IS NULL OR user_id = $2) AND decided_at IS NULL AND expires_at > now()
        RETURNING *
      )
-     SELECT r.*, c.name AS client_name, c.uri AS client_uri
+     SELECT r.*, c.name AS client_name, c.uri AS client_uri, c.kind AS client_kind
      FROM r JOIN oauth_clients c ON c.client_id = r.client_id`,
     [id, userId],
   );
@@ -110,7 +136,7 @@ export async function decideOAuthRequest(db: Db, id: string, userId: string): Pr
        WHERE id = $1 AND (user_id IS NULL OR user_id = $2) AND decided_at IS NULL AND expires_at > now()
        RETURNING *
      )
-     SELECT r.*, c.name AS client_name, c.uri AS client_uri
+     SELECT r.*, c.name AS client_name, c.uri AS client_uri, c.kind AS client_kind
      FROM r JOIN oauth_clients c ON c.client_id = r.client_id`,
     [id, userId],
   );

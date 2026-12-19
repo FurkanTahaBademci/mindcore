@@ -167,9 +167,20 @@ function ConsentCard({
     <>
       <div>
         <h1>“{req.client.name}” adlı uygulama bağlanmak istiyor</h1>
-        <p className="small muted" style={{ marginTop: 6 }}>
-          Uygulama adı uygulamanın kendisi tarafından bildirilir.
-        </p>
+        {req.verified && req.clientIdHost ? (
+          <p className="small" style={{ marginTop: 6 }}>
+            <span
+              className="badge"
+              style={{ color: "var(--ok)", background: "var(--ok-soft)", borderColor: "transparent" }}
+              title="Uygulama adı bu alan adında yayımlanan istemci belgesinden alındı.">
+              <Icon name="check" size={14} /> Doğrulanmış alan adı: {req.clientIdHost}
+            </span>
+          </p>
+        ) : (
+          <p className="small muted" style={{ marginTop: 6 }}>
+            Uygulama adı uygulamanın kendisi tarafından bildirilir.
+          </p>
+        )}
         <p className="lede">
           Bu uygulama MINDCORE hafızanızı MCP üzerinden okuyup kayıt ekleyebilecek. Yalnızca sizin görebildiğiniz kayıtlara
           erişir; şifrenizi ve hesap ayarlarınızı göremez.

@@ -71,7 +71,8 @@ Memory: org_id, owner_user_id, project_id?, team_id?, scope
 - Kimlik doğrulama: cihaz/eklenti başına `mc_…` API anahtarı; DB'de yalnızca SHA-256 özeti.
   Web paneli `mc_session` oturum çereziyle çalışır (HttpOnly, SameSite=Strict, 30 gün kayan;
   çerezle gelen GET dışı isteklerde `x-requested-with: mindcore-web` zorunlu). Ayrıntılar: `docs/WEB-API.md`.
-- Hesap durumu: `invited | active | suspended`; askıdaki hesap her yoldan (çerez, anahtar, MCP) `403` alır.
+- Hesap durumu: `invited | active | suspended | pending | rejected`; askıdaki hesap her yoldan (çerez, anahtar, MCP) `403` alır.
+  `pending`/`rejected`: kendi kendine kayıt başvurusu (yönetici onayı bekliyor / reddedildi; `REGISTRATION_MODE`).
   Platform yöneticisi (`users.is_admin`) org rollerinden bağımsızdır; en az bir etkin admin korunur.
 
 ## 4. Veri akışları
@@ -125,9 +126,11 @@ sorusu bu tablodan ölçülecektir.
 | GET | `/oauth/authorize` | Yetki isteği → `302 /connect/:id` (SPA onay ekranı) |
 | GET/POST | `/v1/oauth/requests/:id[/approve\|/deny]` | Onay ekranı (yalnızca web oturumu) |
 | GET/DELETE | `/v1/oauth/grants[/:id]` | Bağlı uygulamalar / bağlantıyı kes (yalnızca web oturumu) |
+| GET/POST/PUT/DELETE | `/v1/projects/:id/graph[/uploads\|/search\|/nodes/:nodeId]`, `/v1/projects/:id/code/{file,search}`, `/v1/graph-uploads/:token[/graph\|/source\|/complete]` | Kod grafiği (graphify): tek kullanımlık yükleme adresi (`mco_` de kabul), özet, düğüm arama/ayrıntı, kaynak kod okuma/arama — docs/CODE-GRAPH.md |
 
 **MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`,
 `capture_messages` (yalnızca istemci kayıt kancaları için; metin çıktısı `{}`, sayılar `structuredContent`'te).
+Kod grafiği araçları (`mcp/code-tools.ts`): `code_graph_status`, `code_search`, `code_explain`, `code_path`, `code_impact`, `code_read`, `code_grep`, `prepare_graph_upload`.
 
 ### Tek tıkla MCP bağlantısı (OAuth 2.1)
 Sözleşme: [MCP-OAUTH.md](MCP-OAUTH.md). API hem yetkilendirme hem kaynak sunucusudur (`modules/oauth`,
@@ -286,8 +289,10 @@ sayesinde ~490 token'dır. Örneklem küçük; sayılar yön göstericidir.
   gelen istem enjeksiyonuna karşı yalnızca bir işarettir, garanti değildir (içerik kaçışlanmaz).
 - Vektörler kayıt metninden türetilir; kayıt silinince (yumuşak silme) arama dışında kalır, kalıcı
   silmede `ON DELETE CASCADE` ile silinir.
-- Üye ekleme yalnızca kayıtlı kullanıcılar için. Yeni kullanıcılar yalnızca davetle gelir (panel veya
-  `admin invite-link`); e-posta gönderimi yok, bağlantıyı admin elle iletir.
+- Üye ekleme yalnızca kayıtlı kullanıcılar için. Yeni kullanıcılar davetle (panel veya `admin invite-link`)
+  ya da `REGISTRATION_MODE=approval` iken kayıt olup yönetici onayıyla gelir; e-posta gönderimi yok, davet
+  bağlantısını admin elle iletir, başvurular panelde "Onay bekleyenler"de görünür. E-posta adresi doğrulanmaz:
+  yönetici başvuranın kimliğini onaydan önce kendisi teyit etmelidir.
 - Giriş hız sınırı (IP + e-posta, 15 dakikada 10 başarısız deneme) bellek içidir ve **süreç başınadır**:
   yeniden başlatmada sıfırlanır, birden çok API örneğinde örnek başına uygulanır. Ters vekil arkasında
   gerçek IP için `TRUST_PROXY=true` gerekir.

@@ -4,6 +4,7 @@ import { api, ApiError, errorMessage, type OAuthGrant } from "../lib/api.tsx";
 import { formatDate, formatRelative } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
 import {
+  antigravityAgyCommand,
   antigravityMcpJson,
   claudeCodeOAuth,
   codexConfigToml,
@@ -11,9 +12,9 @@ import {
   mcpUrl,
   vscodeInstallLink,
 } from "../lib/snippets.tsx";
-import { CaptureInstructions } from "../components/Capture.tsx";
+import { CaptureInstructions, Tabs } from "../components/Capture.tsx";
 import { PageHead } from "../components/Layout.tsx";
-import { Button, CodeBlock, ConfirmDialog, CopyButton, Empty, ErrorState, Loading, useToast } from "../components/ui.tsx";
+import { Alert, Button, CodeBlock, ConfirmDialog, CopyButton, Empty, ErrorState, Loading, useToast } from "../components/ui.tsx";
 
 function Tool({
   name,
@@ -36,6 +37,85 @@ function Tool({
       </div>
       <div className="tool-body">{children}</div>
     </li>
+  );
+}
+
+type AntigravitySurface = "ide" | "app" | "cli";
+
+/**
+ * Google Antigravity: IDE, Uygulama ve CLI aynı yapılandırma dosyasını paylaşır. Onayda tarayıcı
+ * MINDCORE'u açar; "Bağla"dan sonra Antigravity'nin sayfası bir yetkilendirme kodu gösterir ve bu kod
+ * Antigravity'deki iletişim kutusuna yapıştırılır (kaynak: plugins/antigravity/README.md).
+ */
+function AntigravitySteps() {
+  const [surface, setSurface] = useState<AntigravitySurface>("ide");
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <Tabs<AntigravitySurface>
+        label="Antigravity sürümü"
+        value={surface}
+        onChange={setSurface}
+        tabs={[
+          { id: "ide", label: "IDE" },
+          { id: "app", label: "Uygulama" },
+          { id: "cli", label: "CLI (agy)" },
+        ]}
+      />
+      {surface === "cli" ? (
+        <div className="stack" role="tabpanel" style={{ gap: 8 }}>
+          <span>Terminalde bir kez çalıştırın:</span>
+          <CodeBlock title="Terminal" code={antigravityAgyCommand()} />
+          <ol className="small" style={{ margin: 0, paddingLeft: 20 }}>
+            <li>
+              <code>agy</code> içinde <code>/mcp</code> yazın; mindcore <strong>Auth Needed</strong> görünüyorsa seçip{" "}
+              <strong>Authenticate</strong> deyin.
+            </li>
+            <li>
+              Tarayıcıda MINDCORE açılır; <strong>Bağla</strong> deyin.
+            </li>
+            <li>Tarayıcıda gösterilen yetkilendirme kodunu kopyalayıp terminale yapıştırın.</li>
+          </ol>
+        </div>
+      ) : (
+        <div className="stack" role="tabpanel" style={{ gap: 8 }}>
+          <span>
+            Bu içeriği <code>~/.gemini/config/mcp_config.json</code> dosyasına ekleyin (Windows:{" "}
+            <code>%USERPROFILE%\.gemini\config\mcp_config.json</code>; yalnızca bir proje için{" "}
+            <code>&lt;proje&gt;/.agents/mcp_config.json</code>).
+          </span>
+          <CodeBlock title="mcp_config.json" code={antigravityMcpJson()} />
+          <ol className="small" style={{ margin: 0, paddingLeft: 20 }}>
+            {surface === "ide" ? (
+              <li>
+                <strong>User Settings → Customizations → Installed MCP Servers</strong> altında <strong>Refresh</strong>'e
+                basın, mindcore'u bulup <strong>Authenticate</strong> deyin.
+              </li>
+            ) : (
+              <li>
+                <strong>Plugins → Installed → MCP Servers</strong> altında mindcore için <strong>Authenticate</strong> deyin.
+              </li>
+            )}
+            <li>
+              Tarayıcıda MINDCORE açılır; <strong>Bağla</strong> deyin.
+            </li>
+            <li>
+              Antigravity'nin açtığı sayfadaki yetkilendirme kodunu kopyalayın, Antigravity'deki{" "}
+              {surface === "ide" ? "iletişim kutusuna" : <strong>Enter authorization code</strong>} yapıştırıp{" "}
+              <strong>Submit</strong> deyin.
+            </li>
+          </ol>
+        </div>
+      )}
+      <Alert tone="info">
+        <strong>Remote Agents:</strong> uzak ajan oturumları (<code>--remote-agent</code>) yerel{" "}
+        <code>mcp_config.json</code> dosyanızı görmez; MINDCORE'u o ortamda ayrıca ekleyip onaylamanız gerekir. Onay ekranında
+        uygulama “Google Antigravity Remote” olarak görünür.
+      </Alert>
+      <p className="small muted">
+        Bağlantı görünmüyorsa listede <strong>Refresh</strong> (CLI'da <code>/mcp</code> → <strong>Restart</strong>) deyin.
+        Belirteçler <code>~/.gemini/antigravity/mcp_oauth_tokens.json</code> dosyasında tutulur ve kendiliğinden yenilenir.
+      </p>
+    </div>
   );
 }
 
@@ -104,15 +184,7 @@ export function ConnectOptions() {
           </div>
         </Tool>
         <Tool name="Antigravity">
-          <div className="stack" style={{ gap: 8 }}>
-            <span>
-              Bu içeriği <code>~/.gemini/config/mcp_config.json</code> dosyasına ekleyin. Ardından Uygulamada Plugins →
-              Installed → MCP Servers altında mindcore için <strong>Authenticate</strong>'e, CLI'da <code>/mcp</code>{" "}
-              içinden <strong>Authenticate</strong>'e basın. Bir yetkilendirme kodu istenirse tarayıcıda gösterilen kodu
-              yapıştırın.
-            </span>
-            <CodeBlock title="mcp_config.json" code={antigravityMcpJson()} />
-          </div>
+          <AntigravitySteps />
         </Tool>
         <Tool name="Claude (web ve masaüstü)">
           Ayarlar → Bağlayıcılar → <strong>Özel bağlayıcı ekle</strong>. Ad olarak “MINDCORE”, adres olarak yukarıdaki URL'yi

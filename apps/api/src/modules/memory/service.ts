@@ -22,6 +22,8 @@ import {
 import * as repo from "@mindcore/db";
 import type { Deps } from "../../deps.ts";
 import { projectsService } from "../projects/service.ts";
+import { relatedCodeSection } from "../code-graph/context.ts";
+import { linkNewMemories } from "../code-graph/links.ts";
 
 export function memoryService(deps: Deps) {
   const { db, config } = deps;
@@ -151,6 +153,7 @@ export function memoryService(deps: Deps) {
 
       const result = await repo.insertMemories(db, rows);
       if (result.inserted.length > 0) deps.onMemoriesAdded?.();
+      linkNewMemories(db, project?.id, result.inserted); // kod grafiği bağları (docs/CODE-GRAPH.md)
       return { sessionId, inserted: result.inserted.length, skipped: result.skipped, redactions, ids: result.inserted };
     },
 
@@ -203,6 +206,10 @@ export function memoryService(deps: Deps) {
         repo.displayNames(db, [...new Set(relevant.map((j) => j.hit.ownerUserId))]),
       ]);
       const projectName = new Map(visibleProjects.map((p) => [p.id, p.slug]));
+      // Kod grafiği eşleşirse kısa "ilgili kod yapısı" bölümü (bütçenin en fazla %20'si).
+      const codeSection = scope.projectId
+        ? await relatedCodeSection(db, ctx, scope.projectId, input.query, Math.floor(budget * 0.2)).catch(() => "")
+        : "";
       const packed = packContext(
         relevant.map(({ hit, focus }) => ({
           ...hit,
@@ -210,7 +217,7 @@ export function memoryService(deps: Deps) {
           projectName: hit.projectId ? (projectName.get(hit.projectId) ?? null) : null,
           author: hit.ownerUserId === ctx.userId ? "ben" : (authors.get(hit.ownerUserId) ?? null),
         })),
-        budget,
+        budget - estimateTokens(codeSection),
       );
       const projectTokens = await repo.sumVisibleTokens(db, ctx, scope);
       const usage = {
@@ -235,7 +242,8 @@ export function memoryService(deps: Deps) {
         latencyMs: Math.round(performance.now() - started),
         ...usage,
       });
-      return { context: packed.text, ids: packed.includedIds, mode, usage };
+      const context = [packed.text, codeSection].filter(Boolean).join("\n");
+      return { context, ids: packed.includedIds, mode, usage };
     },
 
     async get(ctx: AccessContext, id: string) {

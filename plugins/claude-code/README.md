@@ -5,13 +5,17 @@
 | Hafızayı okuma (MCP: `get_context`, `search_memory`, `get_memory`, `list_projects`) | Var — OAuth, anahtar gerekmez |
 | Açık kayıt (MCP: `save_memory`) | Var |
 | Otomatik kayıt | Var — `mcp_tool` kancaları (`UserPromptSubmit`, `Stop`) → `capture_messages`; proje başına açılır |
+| Kod grafiği (MCP: `code_graph_status`, `code_search`, `code_explain`, `code_path`, `code_impact`, `code_read`, `code_grep`, `prepare_graph_upload`) | Var — grafik `mindcore graph push` ya da `prepare_graph_upload` + `curl` ile yüklenir; bkz. [Kod grafiği](../README.md#kod-grafiği) |
 
-Eklenti üç parçadan oluşur:
+Eklenti dört parçadan oluşur:
 
 1. **MCP bağlantısı** (`.mcp.json`): yalnızca adres; Claude Code tarayıcıda OAuth onayı ister.
 2. **Beceri** (`skills/mindcore-memory`): Claude'a ne zaman `get_context`, ne zaman
    `save_memory` çağıracağını söyler.
-3. **Kayıt kancaları örneği** (`capture-hooks.example.json`): otomatik kaydı açmak isteyen
+3. **Beceri** (`skills/mindcore-code-graph`): grafik varken grep'ten önce `code_*` araçlarını
+   kullanmayı; grafik yoksa graphify ile yerelde üretip `mindcore graph push` ya da
+   `prepare_graph_upload` + `curl` ile yüklemeyi söyler.
+4. **Kayıt kancaları örneği** (`capture-hooks.example.json`): otomatik kaydı açmak isteyen
    projeler için. Eklentiyle birlikte otomatik **çalışmaz**; bilerek projeye eklenir.
 
 ## Kurulum

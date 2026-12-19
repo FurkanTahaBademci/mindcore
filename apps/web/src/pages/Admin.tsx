@@ -12,6 +12,7 @@ import { useMe } from "../lib/auth.tsx";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.tsx";
 import { useAsync, useTitle, type Async } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
+import { AdminConnections } from "../components/AdminConnections.tsx";
 import {
   Alert,
   Button,
@@ -54,6 +55,8 @@ export function Admin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ title: string; url: string; note: string } | null>(null);
+  // Bağlantılar bölümünün kullanıcı filtresi (kullanıcılar tablosundaki sayıya tıklayınca dolar).
+  const [connUserId, setConnUserId] = useState("");
   const [prefill, setPrefill] = useState<{ seq: number; email: string; displayName: string; isAdmin: boolean } | null>(
     null,
   );
@@ -202,9 +205,23 @@ export function Admin() {
               setError(null);
               setAction(a);
             }}
+            onShowConnections={(u) => {
+              setConnUserId(u.id);
+              document.getElementById("connections")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
           />
         )}
       </section>
+
+      <AdminConnections
+        users={users.state.data ?? []}
+        userId={connUserId}
+        onUserIdChange={setConnUserId}
+        onChanged={() => {
+          void stats.reload();
+          void users.reload();
+        }}
+      />
 
       <section className="section" aria-labelledby="invites">
         <div className="section-head">
@@ -384,7 +401,11 @@ function StatsPanel({ state, onRetry }: { state: Async<AdminStats>; onRetry: () 
       {cell("Organizasyonlar", s?.orgs)}
       {cell("Projeler", s?.projects)}
       {cell("Kayıtlar", s?.memories)}
-      {cell("Bağlı uygulamalar", s?.oauthGrants)}
+      {cell(
+        "Bağlı uygulamalar",
+        s?.oauthGrants,
+        s?.connectedUsers !== undefined ? `${formatNumber(s.connectedUsers)} kullanıcıda` : undefined,
+      )}
     </div>
   );
 }
@@ -497,12 +518,14 @@ function UsersTable({
   invites,
   onAction,
   onReinvite,
+  onShowConnections,
 }: {
   users: AdminUser[];
   selfId: string;
   invites: PendingInvitation[];
   onAction: (a: Action) => void;
   onReinvite: (u: AdminUser) => void;
+  onShowConnections: (u: AdminUser) => void;
 }) {
   if (users.length === 0) {
     return (
@@ -518,7 +541,7 @@ function UsersTable({
           <tr>
             <th scope="col">Kullanıcı</th>
             <th scope="col">Durum</th>
-            <th scope="col">Son giriş</th>
+            <th scope="col">Son görülme</th>
             <th scope="col" className="num">
               Kayıt
             </th>
@@ -552,11 +575,24 @@ function UsersTable({
                     {u.isAdmin && <span className="badge badge-admin">Platform yöneticisi</span>}
                   </div>
                 </td>
-                <td className="muted" data-label="Son giriş" title={u.lastLoginAt ? formatDateTime(u.lastLoginAt) : undefined}>
-                  {u.lastLoginAt ? formatRelative(u.lastLoginAt) : "Hiç"}
-                </td>
+                <LastSeenCell user={u} />
                 <td className="num" data-label="Kayıt">{formatNumber(u.memoryCount)}</td>
-                <td className="num" data-label="Bağlı uygulama">{u.oauthGrantCount === undefined ? "—" : formatNumber(u.oauthGrantCount)}</td>
+                <td className="num" data-label="Bağlı uygulama">
+                  {u.oauthGrantCount === undefined ? (
+                    "—"
+                  ) : u.oauthGrantCount === 0 ? (
+                    formatNumber(0)
+                  ) : (
+                    <button
+                      type="button"
+                      className="conn-count"
+                      onClick={() => onShowConnections(u)}
+                      aria-label={`${u.displayName || u.email}: ${u.oauthGrantCount} bağlı uygulamayı göster`}
+                    >
+                      {formatNumber(u.oauthGrantCount)}
+                    </button>
+                  )}
+                </td>
                 <td className="actions">
                   {self ? (
                     <span className="small muted">Kendi hesabınız</span>
@@ -627,6 +663,22 @@ function UsersTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Son görülme: son giriş, panel, uygulama ya da API anahtarı kullanımının en yenisi (yoksa son giriş). */
+function LastSeenCell({ user: u }: { user: AdminUser }) {
+  const seen = u.lastSeenAt !== undefined ? u.lastSeenAt : u.lastLoginAt;
+  const detail = [
+    seen ? `Son görülme: ${formatDateTime(seen)}` : null,
+    u.lastLoginAt ? `Son giriş: ${formatDateTime(u.lastLoginAt)}` : "Hiç giriş yapmadı",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <td className="muted" data-label="Son görülme" title={detail}>
+      {seen ? formatRelative(seen) : "Hiç"}
+    </td>
   );
 }
 

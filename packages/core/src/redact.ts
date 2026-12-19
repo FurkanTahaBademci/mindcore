@@ -41,7 +41,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   [/\bxox[abeprs]-[A-Za-z0-9-]{10,}/g, "[REDACTED:slack-token]"],
   [/https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]+/g, "[REDACTED:slack-webhook]"],
   [/\bAIza[0-9A-Za-z_-]{35}\b/g, "[REDACTED:google-key]"],
-  [/\bmc[or]_[A-Za-z0-9_-]{32,}/g, "[REDACTED:mindcore-token]"],
+  [/\bmc[oru]_[A-Za-z0-9_-]{32,}/g, "[REDACTED:mindcore-token]"],
   [/\bmc_[A-Za-z0-9]{32,}\b/g, "[REDACTED:mindcore-key]"],
   [/\bnpm_[A-Za-z0-9]{36}\b/g, "[REDACTED:npm-token]"],
   [/\bhf_[A-Za-z0-9]{30,}\b/g, "[REDACTED:hf-token]"],

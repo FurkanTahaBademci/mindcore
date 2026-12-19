@@ -10,13 +10,14 @@ import { embeddingsModule } from "./modules/embeddings/routes.ts";
 import { authModules } from "./modules/auth/routes.ts";
 import { adminModule } from "./modules/admin/routes.ts";
 import { oauthModules } from "./modules/oauth/routes.ts";
+import { codeGraphModule, codeGraphUploadRoutes } from "./modules/code-graph/routes.ts";
 import { loggerOptions, redactUrl } from "./lib/log-redact.ts";
 
 /**
  * Modül listesi. Her modül kendi rotalarını ve servisini taşır; yeni bir yetenek
  * (ör. dosya sürümleri, sınıflandırma) yeni bir modül olarak buraya eklenir.
  */
-const MODULES = [identityModule, projectsModule, memoryModule, mcpModule, embeddingsModule, adminModule];
+const MODULES = [identityModule, projectsModule, memoryModule, mcpModule, embeddingsModule, adminModule, codeGraphModule];
 
 export async function buildServer(deps: Deps) {
   const app = Fastify({
@@ -62,6 +63,8 @@ export async function buildServer(deps: Deps) {
   // Kimliksiz OAuth keşif/kayıt/belirteç uçları (docs/MCP-OAUTH.md).
   const oauth = oauthModules(deps);
   await app.register(oauth.publicRoutes);
+  // Kod grafiği yükleme uçları: kimlik adresteki tek kullanımlık token (docs/CODE-GRAPH.md).
+  await app.register(codeGraphUploadRoutes(deps));
 
   // Kimlik doğrulaması gereken her şey bu kapsamda.
   await app.register(async (scope) => {

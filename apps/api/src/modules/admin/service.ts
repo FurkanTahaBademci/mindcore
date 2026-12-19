@@ -14,6 +14,31 @@ import { revokeUserAccess } from "../../lib/revoke-access.ts";
 import { inviteUser, issueResetLink } from "../auth/invitations.ts";
 import { createPersonalOrg } from "../identity/service.ts";
 
+/** Bağlantı listesi sayfa boyutu. */
+export const CONNECTIONS_PAGE_SIZE = 100;
+
+/** Yönlendirme adresinin gösterilecek "ana bilgisayarı": https/http için host, özel şema için "şema:". */
+function uriHost(uri: string): string {
+  try {
+    const u = new URL(uri);
+    return u.host || u.protocol;
+  } catch {
+    return uri;
+  }
+}
+
+const encodeCursor = (c: { createdAt: Date; grantId: string }) =>
+  Buffer.from(`${c.createdAt.toISOString()}|${c.grantId}`).toString("base64url");
+
+function decodeCursor(cursor: string): { createdAt: Date; id: string } {
+  const [ts, id] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const createdAt = new Date(ts ?? "");
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id) || Number.isNaN(createdAt.getTime())) {
+    throw new BadRequest("Geçersiz sayfa imleci (cursor)");
+  }
+  return { createdAt, id };
+}
+
 const lastAdmin = () => new AppError(409, "last_admin", "Sistemde en az bir etkin yönetici kalmalı");
 
 /** Platform yönetimi: org rollerinden bağımsız, yalnızca isAdmin kullanıcılar. */
@@ -31,6 +56,60 @@ export function adminService({ db, config }: Deps) {
     async listUsers(actor: repo.User) {
       assertAdmin(actor);
       return { users: await repo.listUsersWithCounts(db) };
+    },
+
+    /**
+     * Kimin neyi bağladığı: etkin MCP OAuth izinleri (sayfalı) ve eski API anahtarları (ilk sayfada).
+     * Belirteç değerleri ve özetleri hiç dönmez.
+     */
+    async listConnections(actor: repo.User, q: { userId?: string; clientQuery?: string; cursor?: string }) {
+      assertAdmin(actor);
+      const after = q.cursor ? decodeCursor(q.cursor) : undefined;
+      const rows = await repo.listAdminConnections(db, {
+        userId: q.userId,
+        clientQuery: q.clientQuery,
+        limit: CONNECTIONS_PAGE_SIZE + 1,
+        after,
+      });
+      const page = rows.slice(0, CONNECTIONS_PAGE_SIZE);
+      const last = page[page.length - 1];
+      const connections = page.map((g) => {
+        const redirectHosts = [...new Set(g.client.redirectUris.map(uriHost))];
+        return {
+          grantId: g.grantId,
+          user: g.user,
+          client: {
+            clientId: g.client.clientId,
+            name: g.client.name,
+            // CIMD istemcisi: client_id bir https adresi ve üst veri belgesi sunucuda doğrulandı.
+            verified: g.client.kind === "cimd",
+            kind: g.client.kind,
+            redirectHost: redirectHosts[0] ?? null,
+            redirectHosts,
+            registeredAt: g.client.registeredAt,
+          },
+          scope: g.scope,
+          createdAt: g.createdAt,
+          lastUsedAt: g.lastUsedAt,
+          refreshExpiresAt: g.refreshExpiresAt,
+        };
+      });
+      return {
+        connections,
+        nextCursor:
+          rows.length > CONNECTIONS_PAGE_SIZE && last ? encodeCursor({ createdAt: last.createdAt, grantId: last.grantId }) : null,
+        // Eski API anahtarları yalnızca ilk sayfada (genelde azdır; üst sınır 500).
+        apiKeys: after ? [] : await repo.listAdminApiKeys(db, { userId: q.userId, limit: 500 }),
+      };
+    },
+
+    /** Herhangi bir kullanıcının uygulama bağlantısını (izin + tüm belirteçleri) keser. */
+    async revokeConnection(actor: repo.User, grantId: string) {
+      assertAdmin(actor);
+      const grant = await repo.findActiveOAuthGrant(db, grantId);
+      if (!grant) throw new NotFound("Etkin bağlantı bulunamadı");
+      await repo.revokeOAuthGrant(db, grant.id);
+      return grant;
     },
 
     async updateUser(actor: repo.User, userId: string, input: AdminUpdateUserInput) {

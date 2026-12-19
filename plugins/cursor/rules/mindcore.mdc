@@ -1,5 +1,5 @@
 ---
-description: MINDCORE ortak hafızası — ne zaman get_context ve save_memory çağrılır
+description: MINDCORE ortak hafızası ve kod grafiği — get_context, save_memory ve code_* araçları ne zaman çağrılır
 alwaysApply: true
 ---
 
@@ -16,3 +16,15 @@ notları orada tutulur.
   "kaydet" dediğinde `save_memory` çağır. `title` kısa, `content` tek başına anlaşılır olsun.
 - `scope` varsayılan `personal`; ekip için önemliyse ve kullanıcı onaylarsa `team`.
 - Her mesajı kaydetme. Parola, API anahtarı, token, `.env` içeriği veya kişisel veri asla kaydetme.
+
+**Kod grafiği (proje için yüklendiyse)**
+- Kodla ilgili ilk işten önce bir kez `code_graph_status` çağır. Grafik varsa grep'ten önce
+  `code_search` (bul), `code_explain` (anla + bağlı hafızalar), `code_path` (iki parça nasıl bağlı),
+  `code_impact` (değiştirmeden önce neler etkilenir), `code_read` / `code_grep` kullan.
+- Grafik son yüklenen commit'in görüntüsüdür; yerelde değişen dosyalarda yerel dosya esastır.
+  Ad birden fazla düğüme uyarsa adaylardan seç, tahmin etme.
+- Grafik yoksa ya da eskiyse ve kullanıcı onaylarsa: depo kökünde `graphify update .` (ilk kez:
+  `graphify extract . --code-only`; kurulum: `uv tool install graphifyy`), sonra `mindcore graph push`
+  ya da CLI yoksa `prepare_graph_upload` aracının döndürdüğü `curl` komutlarını olduğu gibi çalıştır.
+- graph.json'ı ya da kaynak dosyaları asla bir araç çağrısına yapıştırma; yükleme adresini
+  (tek kullanımlık) ekrana özetleme ya da kaydetme. Yalnız git'te takip edilen, commit edilmiş dosyalar gider.

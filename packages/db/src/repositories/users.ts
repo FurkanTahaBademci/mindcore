@@ -133,15 +133,33 @@ export async function updateUserKeepingAdmin(
   }
 }
 
-/** Yönetim paneli listesi: kullanıcı + etkin anahtar ve hafıza sayısı. */
+/**
+ * Yönetim paneli listesi: kullanıcı + etkin anahtar, hafıza ve uygulama bağlantısı (OAuth izni) sayısı.
+ * lastSeenAt: son giriş, web oturumu etkinliği, OAuth izni ve API anahtarı kullanımının en yenisi.
+ */
 export async function listUsersWithCounts(db: Db) {
   const { rows } = await db.query(
     `SELECT u.*,
        (SELECT count(*)::int FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS api_key_count,
-       (SELECT count(*)::int FROM memories m WHERE m.owner_user_id = u.id AND m.deleted_at IS NULL) AS memory_count
+       (SELECT count(*)::int FROM memories m WHERE m.owner_user_id = u.id AND m.deleted_at IS NULL) AS memory_count,
+       (SELECT count(*)::int FROM oauth_grants g WHERE g.user_id = u.id AND g.revoked_at IS NULL) AS oauth_grant_count,
+       GREATEST(
+         u.last_login_at,
+         (SELECT max(s.last_seen_at) FROM web_sessions s WHERE s.user_id = u.id),
+         (SELECT max(g.last_used_at) FROM oauth_grants g WHERE g.user_id = u.id),
+         (SELECT max(k.last_used_at) FROM api_keys k WHERE k.user_id = u.id)
+       ) AS last_seen_at
      FROM users u ORDER BY u.created_at`,
   );
-  return rows.map((r) => ({ ...mapUser(r), apiKeyCount: r.api_key_count as number, memoryCount: r.memory_count as number }));
+  return rows.map((r) => ({
+    ...mapUser(r),
+    apiKeyCount: r.api_key_count as number,
+    /** Eski API anahtarları (MCP artık OAuth ile bağlanır); apiKeyCount ile aynı değer. */
+    legacyApiKeyCount: r.api_key_count as number,
+    memoryCount: r.memory_count as number,
+    oauthGrantCount: r.oauth_grant_count as number,
+    lastSeenAt: (r.last_seen_at as Date | null) ?? null,
+  }));
 }
 
 /** Platform geneli sayılar (yönetim paneli). */
@@ -158,7 +176,9 @@ export async function platformStats(db: Db) {
        (SELECT count(*)::int FROM organizations) AS orgs,
        (SELECT count(*)::int FROM projects) AS projects,
        (SELECT count(*)::int FROM memories WHERE deleted_at IS NULL) AS memories,
-       (SELECT count(*)::int FROM api_keys WHERE revoked_at IS NULL) AS api_keys`,
+       (SELECT count(*)::int FROM api_keys WHERE revoked_at IS NULL) AS api_keys,
+       (SELECT count(*)::int FROM oauth_grants WHERE revoked_at IS NULL) AS oauth_grants,
+       (SELECT count(DISTINCT user_id)::int FROM oauth_grants WHERE revoked_at IS NULL) AS connected_users`,
   );
   const r = rows[0];
   return {
@@ -175,6 +195,9 @@ export async function platformStats(db: Db) {
     projects: r.projects,
     memories: r.memories,
     apiKeys: r.api_keys,
+    /** Etkin MCP OAuth izinleri (bağlı uygulamalar) ve en az bir bağlantısı olan kullanıcı sayısı. */
+    oauthGrants: r.oauth_grants,
+    connectedUsers: r.connected_users,
   };
 }
 

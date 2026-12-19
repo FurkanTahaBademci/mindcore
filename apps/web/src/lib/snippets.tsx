@@ -94,6 +94,9 @@ tool_timeout_sec = 60`;
 export const antigravityMcpJson = () =>
   JSON.stringify({ mcpServers: { mindcore: { serverUrl: mcpUrl() } } }, null, 2);
 
+/** Antigravity CLI: sunucuyu ekler (yapılandırmayı `~/.gemini/config/mcp_config.json`'a yazar). */
+export const antigravityAgyCommand = () => `agy mcp add --type http mindcore ${mcpUrl()}`;
+
 /* ---------- Tek tıkla (OAuth) kurulum ---------- */
 
 function base64Utf8(text: string) {

@@ -210,7 +210,7 @@ describe("keşif", () => {
     assert.deepEqual(m.token_endpoint_auth_methods_supported, ["none"]);
     assert.deepEqual(m.grant_types_supported, ["authorization_code", "refresh_token"]);
     assert.equal(m.authorization_response_iss_parameter_supported, true);
-    assert.equal(m.client_id_metadata_document_supported, undefined);
+    assert.equal(m.client_id_metadata_document_supported, true);
   });
 
   test("kimliksiz /mcp → 401 + WWW-Authenticate; geçersiz belirteçte invalid_token", async () => {

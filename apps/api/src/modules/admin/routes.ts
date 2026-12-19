@@ -1,9 +1,16 @@
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import { AdminUpdateUserInput, CreateInvitationInput } from "@mindcore/core";
 import { IdParam, parse } from "../../lib/validate.ts";
 import { requireSession } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
 import { adminService } from "./service.ts";
+
+const ConnectionsQuery = z.object({
+  userId: z.uuid().optional(),
+  clientQuery: z.string().trim().max(200).optional().transform((v) => v || undefined),
+  cursor: z.string().max(200).optional(),
+});
 
 /**
  * Platform yönetimi uçları. Yalnızca web oturumuyla (API anahtarı/MCP belirteciyle değil:
@@ -23,6 +30,16 @@ export const adminModule =
     app.post("/v1/admin/users/:id/reset-link", async (req, reply) =>
       reply.status(201).send(await svc.resetLink(req.auth.user, parse(IdParam, req.params).id)),
     );
+
+    app.get("/v1/admin/connections", (req) => svc.listConnections(req.auth.user, parse(ConnectionsQuery, req.query)));
+    app.delete("/v1/admin/connections/:id", async (req, reply) => {
+      const grant = await svc.revokeConnection(req.auth.user, parse(IdParam, req.params).id);
+      req.log.info(
+        { adminId: req.auth.user.id, grantId: grant.id, userId: grant.userId, clientId: grant.clientId },
+        "yönetici uygulama bağlantısını kesti",
+      );
+      return reply.status(204).send();
+    });
 
     app.get("/v1/admin/registrations", (req) => svc.listRegistrations(req.auth.user));
     app.post("/v1/admin/registrations/:id/approve", (req) =>

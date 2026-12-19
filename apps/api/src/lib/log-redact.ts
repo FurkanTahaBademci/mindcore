@@ -3,7 +3,12 @@ import type { FastifyRequest } from "fastify";
 const REDACTED = "[gizli]";
 
 /** Yolunda gizli belirteç taşıyan uçlar: belirteç parçası maskelenir. */
-const SECRET_PATH_SEGMENTS: RegExp[] = [/^(\/v1\/auth\/invitations\/)[^/?#]+/, /^(\/invite\/)[^/?#]+/];
+const SECRET_PATH_SEGMENTS: RegExp[] = [
+  /^(\/v1\/auth\/invitations\/)[^/?#]+/,
+  /^(\/invite\/)[^/?#]+/,
+  // Kod grafiği tek kullanımlık yükleme adresi (docs/CODE-GRAPH.md)
+  /^(\/v1\/graph-uploads\/)[^/?#]+/,
+];
 
 /** Sorgu dizgisinde hiçbir zaman loglanmaması gereken parametreler (her yolda). */
 const SECRET_QUERY_KEYS = new Set([

@@ -9,11 +9,12 @@
  */
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
 export async function startLiteServer(opts: { port: number; dataDir?: string }) {
-  const db = await PGlite.create(opts.dataDir, { extensions: { citext, vector } });
+  const db = await PGlite.create(opts.dataDir, { extensions: { citext, vector, pg_trgm } });
   const server = new PGLiteSocketServer({ db, port: opts.port, host: "127.0.0.1" });
   await server.start();
   return {

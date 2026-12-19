@@ -1,5 +1,5 @@
 {
   "name": "mindcore",
-  "version": "0.2.0",
-  "description": "MINDCORE ortak hafıza: MCP (OAuth) üzerinden geçmiş bağlamı getirir ve önemli kararları kaydeder."
+  "version": "0.3.0",
+  "description": "MINDCORE ortak hafıza: MCP (OAuth) üzerinden geçmiş bağlamı getirir ve önemli kararları kaydeder; kod grafiğiyle (graphify) kodu yapısıyla birlikte sorgular."
 }

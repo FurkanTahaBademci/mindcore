@@ -32,3 +32,23 @@ orada tutulur. Aşağıdaki kurallara uy:
   `team` kullan.
 - Her mesajı kaydetme; yalnızca sonradan işe yarayacak bilgiyi kaydet.
 - **Asla** parola, API anahtarı, token, `.env` içeriği veya kişisel veri kaydetme.
+
+**Kod grafiği (`code_*`, proje için yüklendiyse)**
+- Kodla ilgili ilk işten önce bir kez `code_graph_status` çağır. Grafik varsa dosyaları grep'lemeden
+  önce şunları kullan:
+  - `code_search`: bir sembolü ya da "şunu yapan kod"u bul;
+  - `code_explain`: tanım satırı, alt sistem, bağlantılar ve bağlı hafızalar;
+  - `code_path`: iki parça nasıl bağlanıyor;
+  - `code_impact`: değiştirmeden önce neler etkilenir (çağıranlar, içe aktaranlar);
+  - `code_read` / `code_grep`: dosyadan satır okuma, metin/regex arama.
+- Grafik son yüklenen commit'in anlık görüntüsüdür; yerelde değişen ya da commit'lenmemiş dosyalarda
+  yerel dosya esastır. Ad birden fazla düğüme uyarsa araç adayları listeler: tahmin etme, seç ya da sor.
+- Grafik yoksa ya da eskiyse, kullanıcı onaylarsa (kaynak kod sunucuya gider):
+  1. Depo kökünde üret: `graphify-out/graph.json` varsa `graphify update .`, yoksa
+     `graphify extract . --code-only` (graphify yoksa: `uv tool install graphifyy`).
+  2. Yükle: `mindcore` CLI varsa `mindcore graph push`; yoksa `prepare_graph_upload` aracını çağır ve
+     döndürdüğü `curl` komutlarını depo kökünde olduğu gibi çalıştır, sonra `code_graph_status` ile doğrula.
+- **Asla** graph.json'ı ya da kaynak dosyaları okuyup bir araç çağrısına yapıştırma. Yükleme adresi tek
+  kullanımlıktır; ekrana özetleme, hafızaya kaydetme.
+- Yalnızca git'te takip edilen ve commit edilmiş dosyalar gönderilir; `.env`, anahtar dosyaları ve
+  ikili dosyalar sunucuda reddedilir.

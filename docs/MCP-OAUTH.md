@@ -24,8 +24,9 @@ Yetkilendirme sunucusu ve kaynak sunucusu aynı uygulamadır (`apps/api`).
 (belirteç gönderilmiş ama geçersiz/süresi dolmuşsa başa `error="invalid_token"` eklenir).
 
 Yetkilendirme sunucusu üst verisinde ayrıca `authorization_response_iss_parameter_supported: true` vardır (RFC 9207):
-onay/ret yönlendirmelerine ve yönlendirilen hatalara `iss=<PUBLIC_URL>` eklenir. Client ID Metadata Documents
-(MCP 2026-07-28'in önerdiği yöntem) desteklenmez ve ilan edilmez; istemciler dinamik kayda (DCR) düşer.
+onay/ret yönlendirmelerine ve yönlendirilen hatalara `iss=<PUBLIC_URL>` eklenir. Ayrıca
+`client_id_metadata_document_supported: true` ilan edilir: istemci, `client_id` olarak bir https adresi
+(Client ID Metadata Document, CIMD) verebilir; bkz. [CIMD](#client-id-metadata-documents-cimd). DCR aynen sürer.
 Keşif, kayıt, belirteç ve iptal uçlarında `Access-Control-Allow-Origin: *` vardır (tarayıcıda çalışan istemciler
 için; bu uçlar çerez kullanmaz). `/oauth/authorize`, `/v1/*` ve `/mcp`'de CORS yoktur.
 
@@ -41,7 +42,7 @@ için; bu uçlar çerez kullanmaz). `/oauth/authorize`, `/v1/*` ve `/mcp`'de COR
    Geçersiz `client_id`/`redirect_uri` → hata sayfası (yönlendirme YOK). Diğer hatalar → `redirect_uri?error=…&state=…`.
    Geçerliyse 10 dakikalık bekleyen istek oluşturur ve `302 → /connect/<requestId>` yapar.
 3. **Onay (SPA `/connect/:id`)** — oturum yoksa `/login?next=/connect/:id`. Sonra:
-   - GET `/v1/oauth/requests/:id` (çerez) → `{ id, client: { name, uri? }, redirectHost, scopes: ["mcp"], expiresAt }` · yoksa/süresi dolmuşsa `404 oauth_request_invalid`
+   - GET `/v1/oauth/requests/:id` (çerez) → `{ id, client: { name, uri? }, verified, clientIdHost?, redirectHost, scopes: ["mcp"], expiresAt }` · yoksa/süresi dolmuşsa `404 oauth_request_invalid`
    - POST `/v1/oauth/requests/:id/approve` (çerez + CSRF başlığı) → `{ redirectUrl }` (`code` + `state` eklenmiş)
    - POST `/v1/oauth/requests/:id/deny` → `{ redirectUrl }` (`error=access_denied`)
    SPA `window.location.assign(redirectUrl)` yapar. Onay isteği yalnızca onu açan kullanıcıya bağlanır (ilk GET'te).
@@ -61,6 +62,48 @@ Hesap askıya alınınca veya şifre sıfırlanınca tüm izinler iptal edilir (
 
 Belirteçler: erişim `mco_…` (1 saat), yenileme `mcr_…` (90 gün); veritabanında yalnızca SHA-256 özeti.
 
+`resource` (RFC 8707) hem `/oauth/authorize`'da hem `/oauth/token`'da isteğe bağlıdır; verilmezse belirteç
+`<PUBLIC_URL>/mcp` için verilir (Antigravity `resource`'u yalnızca CIMD akışında gönderir; DCR'de göndermez).
+
+## Client ID Metadata Documents (CIMD)
+
+draft-ietf-oauth-client-id-metadata-document (MCP 2025-11-25 ve sonrası). `client_id` `https://` ile başlıyorsa
+(DCR kimlikleri her zaman `mcc_` ile başlar) `/oauth/authorize` belgeyi sunucu tarafında alır (`apps/api/src/lib/cimd.ts`):
+
+- **Adres:** yalnızca `https`, port yalnızca 443, kullanıcı bilgisi / parça (`#`) / nokta bölümleri yok, yol bileşeni
+  zorunlu, ana bilgisayar IP değil tam nitelikli alan adı, adres normal biçimiyle birebir aynı.
+- **SSRF koruması:** alan adı çözülür; dönen adreslerden **herhangi biri** özel, geri döngü, bağlantı yerel
+  (169.254.169.254 dahil), CGNAT, çoklu yayın, belgeleme ya da ayrılmış bloklardaysa reddedilir. IPv6'da yalnızca
+  küresel unicast (`2000::/3`, Teredo/6to4/belgeleme hariç) kabul edilir; `::1`, `fc00::/7`, `fe80::/10`,
+  IPv4-eşlemeli `::ffff:…` ve NAT64 reddedilir. Bağlantı denetlenen adrese **sabitlenir** (Node yeniden çözümlemez;
+  TLS SNI ve sertifika yine alan adıyla doğrulanır). Yönlendirmeler izlenmez, 5 sn zaman aşımı, en fazla 5 KiB,
+  yalnızca `application/json`, ortam vekil ayarları kullanılmaz (`agent: false`).
+- **Belge:** `client_id` adresle birebir aynı; `redirect_uris` 1-10 adres ve DCR ile aynı kurallar
+  (`redirectUriProblem`); `token_endpoint_auth_method` yoksa ya da `none`; `client_secret` yok; `grant_types`
+  ⊆ {authorization_code, refresh_token}; `response_types` = code. `client_name` yoksa alan adı gösterilir.
+- **Önbellek:** bellek içi LRU (500 belge), ömür `Cache-Control: max-age` ile [5 dk, 24 sa] aralığında
+  (yoksa 1 sa; `no-store`/`no-cache` → 5 dk). Aynı adres için eşzamanlı alımlar birleşir.
+- **Hız sınırı:** önbellekte olmayan alım için alan adı başına 10 dakikada 20, toplamda 300 (başarısızlar da sayılır).
+- **Kayıt:** belge `oauth_clients`'a `kind = 'cimd'` olarak yazılır/güncellenir (migration `008_oauth_cimd.sql`);
+  izin, kod ve belirteçler DCR istemcileriyle aynı tablolar üzerinden işler. Bir DCR kaydının üzerine yazılmaz.
+- **Hata:** belge alınamaz ya da geçersizse yönlendirme yapılmaz, HTML hata sayfası döner (redirect_uri henüz doğrulanmamıştır).
+- **Onay ekranı:** GET `/v1/oauth/requests/:id` yanıtında `verified: true` ve `clientIdHost` (ör. `antigravity.google`)
+  bulunur; panel "Doğrulanmış alan adı" rozeti gösterir. DCR istemcilerinde `verified: false` ve ad istemcinin kendi beyanıdır.
+
+Testler: `apps/api/src/lib/cimd.test.ts` (SSRF, doğrulama, önbellek), `apps/api/src/oauth-antigravity.test.ts` (uçtan uca).
+
+## Google Antigravity notları
+
+- Keşif: `/.well-known/oauth-protected-resource` (`resource` = MCP adresi) → `authorization_servers[0]` →
+  `/.well-known/oauth-authorization-server`.
+- İstemci kimliği önceliği: elle `oauth.clientId` → CIMD (yerel Uygulama/CLI/IDE ≥ 2.6.0,
+  `https://antigravity.google/oauth/client-metadata.json`, geri dönüş `https://antigravity.google/oauth-callback`)
+  → DCR (`client_name` "Google Antigravity"; Remote Agents'ta "Google Antigravity Remote", geri dönüş
+  `https://antigravity.google.com/oauth/callback`).
+- Kod elle yapıştırılır: onaydan sonra tarayıcı Antigravity'nin https sayfasına `code`, `state`, `iss` ile döner;
+  kullanıcı kodu IDE/Uygulama/CLI'daki iletişim kutusuna yapıştırır. Kod 60 sn geçerlidir.
+- Kullanıcı adımları ve eklenti paketi: `plugins/antigravity/README.md`.
+
 ## Bağlı uygulamalar (panel)
 
 | Metot | Yol | Yanıt |
@@ -73,4 +116,7 @@ Belirteçler: erişim `mco_…` (1 saat), yenileme `mcr_…` (90 gün); veritaba
 - **Cursor**: resmî MCP kurulum derin bağlantısı (biçimi Cursor belgelerinden doğrulanmalı), yapılandırma `{ "url": "<PUBLIC_URL>/mcp" }`.
 - **VS Code**: resmî `vscode:mcp/install?…` bağlantısı (biçimi VS Code belgelerinden doğrulanmalı), `{ "name": "mindcore", "type": "http", "url": "<PUBLIC_URL>/mcp" }`.
 - **Claude Code**: kopyalanacak komut `claude mcp add --transport http mindcore <PUBLIC_URL>/mcp` (ardından `/mcp` ile tarayıcıda onay).
+- **Antigravity**: `agy mcp add --type http mindcore <PUBLIC_URL>/mcp` ya da `mcp_config.json`
+  (`{ "mcpServers": { "mindcore": { "serverUrl": "<PUBLIC_URL>/mcp" } } }`); IDE/Uygulama/CLI sekmeleri ve kod yapıştırma adımı.
+  Özel MCP sunucusu eklemek için belgelenmiş bir derin bağlantı yok.
 - **Claude (web/masaüstü), diğerleri**: "Özel bağlayıcı ekle" → URL'yi yapıştır.

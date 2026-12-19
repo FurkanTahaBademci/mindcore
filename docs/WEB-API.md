@@ -80,8 +80,8 @@ vb. sorgu değerleri maskelenir; `authorization` ve `cookie` başlıkları yazı
 
 | Metot | Yol | Gövde | Yanıt |
 |---|---|---|---|
-| GET | `/v1/admin/stats` | — | `{ users: { total, active, invited, suspended, pending, rejected, admins }, orgs, projects, memories, apiKeys }` |
-| GET | `/v1/admin/users` | — | `{ users: [User & { apiKeyCount, memoryCount }] }` |
+| GET | `/v1/admin/stats` | — | `{ users: { total, active, invited, suspended, pending, rejected, admins }, orgs, projects, memories, apiKeys, oauthGrants, connectedUsers }` |
+| GET | `/v1/admin/users` | — | `{ users: [User & { apiKeyCount, legacyApiKeyCount, memoryCount, oauthGrantCount, lastSeenAt }] }` (`lastSeenAt`: son giriş, web oturumu, OAuth izni ve API anahtarı kullanımının en yenisi) |
 | PATCH | `/v1/admin/users/:id` | `{ status?: "active"\|"suspended", isAdmin?: boolean, displayName?: string }` | `{ user }`. `pending`/`rejected` hesabın durumu burada değişmez (`400`; onay uçlarını kullanın). Kendini askıya alamaz / kendi admin yetkisini kaldıramaz; son admin korunur (eşzamanlı isteklerde de: kilitli transaction) → `409 last_admin` / `400 self_action`. `status: "suspended"` kullanıcının web oturumlarını ve OAuth izinlerini hemen iptal eder |
 | POST | `/v1/admin/invitations` | `{ email (≤254), displayName?, isAdmin?: boolean, orgId?: uuid }` | `201 { invitation: { id, email, kind, expiresAt }, url }`. `orgId` verilirse çağıran admin o org'un `owner`/`admin`'i olmalı (değilse ya da org yoksa `403 forbidden`); kabulde o org'a `member` olarak katılır, `orgId` yoksa kişisel org açılır. Kullanıcı `invited` durumunda hemen oluşturulur. Zaten `active` olan e-posta → `409 conflict` |
 | GET | `/v1/admin/registrations` | — | `{ registrations: [{ id, email, displayName, status: "pending", note, createdAt, appliedAt, applicationCount, reviewedAt }] }` (yalnızca onay bekleyenler, en eski başvuru önce) |
@@ -89,6 +89,8 @@ vb. sorgu değerleri maskelenir; `authorization` ve `cookie` başlıkları yazı
 | POST | `/v1/admin/registrations/:id/reject` | — | `200 { user }` (`pending` → `rejected`). Bekleyen başvuru yoksa `404` |
 | GET | `/v1/admin/invitations` | — | `{ invitations: [{ id, email, kind, createdAt, expiresAt, invitedBy: { id, displayName } }] }` (yalnızca bekleyenler) |
 | DELETE | `/v1/admin/invitations/:id` | — | `204` (geri al) |
+| GET | `/v1/admin/connections?userId=&clientQuery=&cursor=` | — | `{ connections: [{ grantId, user: { id, email, displayName }, client: { clientId, name, verified, kind, redirectHost, redirectHosts, registeredAt }, scope, createdAt, lastUsedAt, refreshExpiresAt }], nextCursor, apiKeys: [{ id, user, name, keyPrefix, createdAt, lastUsedAt }] }`. Etkin OAuth izinleri, en yeni önce, sayfa 100; `apiKeys` (etkin eski anahtarlar) yalnızca ilk sayfada. `verified`: CIMD istemcisi. Belirteç değeri/özeti dönmez |
+| DELETE | `/v1/admin/connections/:id` | — | `204`: herhangi bir kullanıcının iznini ve tüm belirteçlerini iptal eder (sunucu günlüğüne admin + izin kimliği yazılır). Etkin izin yoksa `404` |
 | POST | `/v1/admin/users/:id/reset-link` | — | `201 { url, expiresAt }` (şifre sıfırlama bağlantısı, 24 saat). Hedef **başka bir admin** ise `403 forbidden` — admin sıfırlaması yalnızca sunucuda `mindcore-admin invite-link` ile yapılır |
 
 Davet bağlantısı: `${PUBLIC_URL}/invite/<token>` (sıfırlama da aynı sayfayı kullanır, `kind` ile ayrılır).

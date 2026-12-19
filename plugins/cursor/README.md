@@ -5,6 +5,7 @@
 | Hafızayı okuma (MCP: `get_context`, `search_memory`, `get_memory`, `list_projects`) | Var — OAuth, anahtar gerekmez |
 | Açık kayıt (MCP: `save_memory`) | Var |
 | Otomatik kayıt | Yok — Cursor kancaları MCP aracı çağıramaz; kayıt kurallarla, `save_memory` ile yapılır |
+| Kod grafiği (MCP: `code_graph_status`, `code_search`, `code_explain`, `code_path`, `code_impact`, `code_read`, `code_grep`, `prepare_graph_upload`) | Var — grafik `mindcore graph push` ya da `prepare_graph_upload` + `curl` ile yüklenir; bkz. [Kod grafiği](../README.md#kod-grafiği) |
 
 > Not: `cursor.com/docs` adresleri şu an `docs.grok.com/build/agents-window/...` adresine
 > yönleniyor; aşağıdaki biçimler oradaki güncel belgelere göre yazılmıştır.

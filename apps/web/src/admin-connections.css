@@ -1,0 +1,73 @@
+/* Yönetim paneli: Bağlantılar bölümü (components/AdminConnections.tsx). */
+
+.conn-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.conn-filter {
+  display: grid;
+  gap: 4px;
+  min-width: 200px;
+}
+.conn-filter-grow {
+  flex: 1 1 220px;
+}
+
+.conn-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.conn-app-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.conn-host {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+}
+
+.conn-subhead {
+  font-size: var(--step-0, 1rem);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.conn-legacy {
+  margin-top: 12px;
+}
+
+/* Kullanıcılar tablosunda bağlantı sayısı: bağlantı listesini o kişiye süzen düğme. */
+.conn-count {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: var(--r-sm, 4px);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.conn-count:hover {
+  background: var(--accent-soft);
+}
+.conn-count:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .conn-filter,
+  .conn-filter-grow {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .conn-app {
+    justify-content: flex-end;
+  }
+}

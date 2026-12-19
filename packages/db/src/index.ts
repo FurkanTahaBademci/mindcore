@@ -10,3 +10,5 @@ export * from "./repositories/web-sessions.ts";
 export * from "./repositories/invitations.ts";
 export * from "./repositories/registrations.ts";
 export * from "./repositories/oauth.ts";
+export * from "./repositories/code-graph.ts";
+export * from "./repositories/admin-connections.ts";

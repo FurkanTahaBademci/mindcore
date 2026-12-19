@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { BadRequest, EMPTY_CONTEXT, MemoryKind, Scope, SearchMode, type AccessContext } from "@mindcore/core";
 import { CaptureMessagesInput, CaptureMessagesOutput, captureMessages } from "./capture.ts";
+import { registerCodeTools } from "./code-tools.ts";
 import type { Deps } from "../../deps.ts";
 import { memoryService } from "../memory/service.ts";
 import { projectsService } from "../projects/service.ts";
@@ -226,5 +227,6 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
     async () => json(await projects.list(ctx)),
   );
 
+  registerCodeTools(server, deps, ctx); // kod grafiği araçları (docs/CODE-GRAPH.md)
   return server;
 }

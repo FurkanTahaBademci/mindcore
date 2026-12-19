@@ -1,0 +1,581 @@
+/* Kod grafiği sayfası (pages/CodeGraph.tsx). Yalnızca styles.css belirteçlerini kullanır;
+ * açık ve koyu temada aynı kurallar geçerlidir. */
+
+.graph-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 550;
+}
+.graph-back:hover {
+  color: var(--ink);
+}
+
+.graph-empty h2 {
+  font-size: var(--step-1);
+}
+.graph-empty p {
+  max-width: 68ch;
+}
+
+/* Yükleme adımları */
+.graph-steps {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 18px;
+}
+.graph-steps > li {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 4px;
+}
+.graph-steps > li::marker {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+/* Durum kartı */
+.graph-stats .stat-value {
+  font-size: var(--step-2);
+}
+.graph-meta code {
+  font-size: var(--step-0);
+  font-weight: 600;
+}
+.gbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: var(--step--1);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.gbadge .spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+}
+.gbadge-ready {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.gbadge-pending,
+.gbadge-processing {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.gbadge-failed {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* Keşfet düzeni: solda liste, sağda ayrıntı */
+.graph-explore {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 16px;
+  align-items: start;
+}
+.graph-side {
+  align-content: start;
+}
+.graph-detail {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+.graph-detail:focus-visible {
+  outline-offset: 2px;
+  border-radius: var(--r-lg);
+}
+.graph-detail-body {
+  padding: 20px;
+}
+
+.graph-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+.graph-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 0;
+}
+.graph-panel-head h2 {
+  font-size: var(--step-0);
+}
+.graph-pad {
+  padding: 12px 16px;
+}
+.graph-search {
+  position: relative;
+  padding: 12px 16px;
+}
+.graph-search .input {
+  padding-left: 34px;
+}
+.graph-search-icon {
+  position: absolute;
+  left: 27px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Düğüm listesi */
+.gnode-list,
+.gsub-list,
+.gnb-list,
+.gmem-list,
+.ghit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gnode-list {
+  border-top: 1px solid var(--line);
+}
+.gnode-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.gnode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "main deg"
+    "loc deg";
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gnode:hover {
+  background: var(--surface-2);
+}
+.gnode:focus-visible {
+  outline-offset: -2px;
+}
+.gnode[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.gnode-main {
+  grid-area: main;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.gnode-label,
+.gnb-label {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.gnode-loc {
+  grid-area: loc;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.gnode-deg {
+  grid-area: deg;
+  font-size: var(--step--1);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 8px;
+  line-height: 20px;
+}
+.gkind {
+  flex: none;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+  color: var(--k-code);
+  border: 1px solid color-mix(in srgb, var(--k-code) 40%, transparent);
+  border-radius: var(--r-sm);
+  padding: 0 5px;
+  line-height: 18px;
+}
+.gnode-list-nested {
+  background: var(--surface-2);
+}
+.gnode-list-nested .gnode {
+  padding-left: 28px;
+}
+
+/* Alt sistemler */
+.gsub-list {
+  padding: 8px 0 4px;
+}
+.gsub {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+button.gsub {
+  cursor: pointer;
+}
+button.gsub:hover {
+  background: var(--surface-2);
+}
+button.gsub:focus-visible {
+  outline-offset: -2px;
+}
+.gsub-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.gsub-label {
+  font-weight: 600;
+  font-size: var(--step--1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.gsub .gsub-label::after {
+  content: " ▸";
+  color: var(--muted);
+}
+button.gsub[aria-expanded="true"] .gsub-label::after {
+  content: " ▾";
+}
+.gsub-size {
+  font-size: var(--step--1);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.gsub-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.gsub-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 65%, var(--surface-2));
+}
+
+/* Ayrıntı */
+.gd-title {
+  font-family: var(--font-mono);
+  font-size: var(--step-1);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.gd-h {
+  font-size: var(--step-0);
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.gd-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+  font-size: var(--step--1);
+}
+.gd-meta dt {
+  color: var(--muted);
+}
+.gd-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gnb-group {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.gnb-group h4 {
+  font-size: var(--step--1);
+  font-weight: 650;
+  color: var(--ink-2);
+}
+.gnb-list {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.gnb-list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 10px;
+}
+.gnb-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.gnb {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gnb:hover {
+  background: var(--surface-2);
+}
+.gnb:focus-visible {
+  outline-offset: -2px;
+}
+.gnb .gnode-loc {
+  color: var(--muted);
+}
+
+.gconf {
+  flex: none;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  border-radius: 999px;
+  padding: 0 8px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.gconf-extracted {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.gconf-inferred {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.gconf-ambiguous {
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.gmem-list {
+  display: grid;
+  gap: 8px;
+}
+.gmem {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  text-decoration: none;
+}
+.gmem:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+.gmem-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gmem-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Kod görüntüleyici: düz tek aralıklı metin, satır numaralı; kendi kutusunda kayar. */
+.gcode {
+  min-width: 0;
+}
+.gcode-path {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gcode-box {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+}
+.gcode-box:focus-visible {
+  outline-offset: -2px;
+}
+.gcode-box pre {
+  margin: 0;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  tab-size: 4;
+  width: max-content;
+  min-width: 100%;
+}
+.gline {
+  display: grid;
+  grid-template-columns: 4.5ch auto;
+  gap: 14px;
+  padding-right: 16px;
+}
+.gline[data-hl] {
+  background: color-mix(in srgb, var(--signal-soft) 80%, transparent);
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+.gline-n {
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.gline-t {
+  white-space: pre;
+  color: var(--ink);
+}
+.gcode-more {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.gcode-more:last-child {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.gcode-more:hover {
+  color: var(--accent-hover);
+}
+
+/* Kod araması */
+.ghit-list {
+  border-top: 1px solid var(--line);
+}
+.ghit {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 16px;
+}
+.ghit + .ghit {
+  border-top: 1px solid var(--line);
+}
+.ghit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ghit-loc {
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ghit-ctx {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+.ghit-ctx mark {
+  background: var(--signal-soft);
+  color: var(--ink);
+  box-shadow: inset 2px 0 0 var(--signal);
+  padding-left: 4px;
+}
+
+@media (max-width: 860px) {
+  .graph-explore {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .graph-detail {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    scroll-margin-top: 64px;
+  }
+}
+
+@media (max-width: 640px) {
+  .graph-detail-body {
+    padding: 16px;
+  }
+  .gcode-box {
+    max-height: 55vh;
+  }
+  .gline {
+    grid-template-columns: 3.5ch auto;
+    gap: 10px;
+  }
+  .graph-steps {
+    padding-left: 1.2em;
+  }
+}
+
+/* .gnb ızgarasında adlandırılmış alan yok: konum satırı normal akışta dursun. */
+.gnb .gnode-loc {
+  grid-area: auto;
+}

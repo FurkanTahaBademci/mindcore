@@ -20,6 +20,7 @@ import {
   verifyPkce,
   withParams,
 } from "../../lib/oauth-tokens.ts";
+import { CimdError, CimdResolver, createSafeFetcher, isCimdClientId } from "../../lib/cimd.ts";
 
 /** RFC 6749 §5.2 / RFC 7591 §3.2.2 biçiminde hata: `{ error, error_description }`. */
 export class OAuthError extends Error {
@@ -59,6 +60,26 @@ export function oauthService(deps: Deps) {
   const { db, config } = deps;
   const urls = oauthUrls(config.publicUrl);
   const acceptedResources = new Set([normalizeResource(urls.resource), normalizeResource(config.publicUrl)]);
+
+  const cimd = new CimdResolver(deps.cimdFetcher ?? createSafeFetcher());
+
+  /**
+   * client_id'ye göre istemciyi bulur. https adresi ise Client ID Metadata Document'tır: belge
+   * (önbellekten ya da SSRF korumalı alımla) doğrulanır ve istemci kaydı belgeden güncellenir.
+   */
+  async function loadClient(clientId: string) {
+    if (!isCimdClientId(clientId)) return repo.findOAuthClient(db, clientId);
+    let doc;
+    try {
+      doc = await cimd.resolve(clientId);
+    } catch (err) {
+      const reason = err instanceof CimdError ? err.message : "belge alınamadı";
+      throw new AuthorizePageError(`İstemci üst veri belgesi kabul edilmedi: ${reason}`);
+    }
+    const client = await repo.upsertCimdOAuthClient(db, doc);
+    if (!client) throw new AuthorizePageError("Bilinmeyen istemci (client_id).");
+    return client;
+  }
 
   const resourceOk = (raw: string | undefined) => raw === undefined || acceptedResources.has(normalizeResource(raw));
 
@@ -122,6 +143,9 @@ export function oauthService(deps: Deps) {
         revocation_endpoint_auth_methods_supported: ["none"],
         scopes_supported: [OAUTH_SCOPE],
         authorization_response_iss_parameter_supported: true,
+        // Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document): client_id bir
+        // https adresi olabilir; belge SSRF korumalı alınır (lib/cimd.ts). DCR aynen çalışmaya devam eder.
+        client_id_metadata_document_supported: true,
       };
     },
 
@@ -181,7 +205,7 @@ export function oauthService(deps: Deps) {
       const clientId = str(q.client_id);
       const redirectUri = str(q.redirect_uri);
       if (!clientId) throw new AuthorizePageError("client_id eksik.");
-      const client = await repo.findOAuthClient(db, clientId);
+      const client = await loadClient(clientId);
       if (!client) throw new AuthorizePageError("Bilinmeyen istemci (client_id). Uygulamada bağlantıyı yeniden başlatın.");
       if (!redirectUri) throw new AuthorizePageError("redirect_uri eksik.");
       if (!matchRedirectUri(redirectUri, client.redirectUris) || redirectUriProblem(redirectUri)) {
@@ -220,9 +244,14 @@ export function oauthService(deps: Deps) {
     async getRequest(userId: string, id: string) {
       const r = await repo.claimOAuthRequest(db, id, userId);
       if (!r) throw new RequestInvalid();
+      const verified = r.clientKind === "cimd";
       return {
         id: r.id,
         client: { name: r.clientName, ...(r.clientUri ? { uri: r.clientUri } : {}) },
+        // CIMD: ad, client_id adresinin alan adında yayımlanan belgeden gelir → alan adı doğrulanmış sayılır.
+        // DCR: ad istemcinin kendi beyanıdır (verified: false).
+        verified,
+        ...(verified ? { clientIdHost: new URL(r.clientId).hostname } : {}),
         redirectHost: redirectHost(r.redirectUri),
         scopes: [OAUTH_SCOPE],
         expiresAt: r.expiresAt,

@@ -46,7 +46,9 @@ export function authHook(deps: Deps) {
       if (!token) throw new Unauthorized("Authorization: Bearer <api-anahtarı> gerekli");
       if (token.startsWith(OAUTH_ACCESS_PREFIX)) {
         // OAuth erişim belirteçleri (mco_) yalnızca /mcp'de geçerlidir (docs/MCP-OAUTH.md).
-        if (req.routeOptions.url !== "/mcp") throw new Unauthorized("OAuth erişim belirteci yalnızca /mcp için geçerlidir");
+        // Tek istisna: CLI'nin kod grafiği yükleme adresi alması (docs/CODE-GRAPH.md).
+        const oauthRoute = req.routeOptions.url === "/mcp" || (req.method === "POST" && req.routeOptions.url === "/v1/projects/:id/graph/uploads");
+        if (!oauthRoute) throw new Unauthorized("OAuth erişim belirteci yalnızca /mcp için geçerlidir");
         user = await findUserByOAuthAccessToken(deps.db, sha256Hex(token), `${deps.config.publicUrl}/mcp`);
         if (!user) throw new Unauthorized("Geçersiz, süresi dolmuş veya iptal edilmiş erişim belirteci");
       } else {

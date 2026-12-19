@@ -141,11 +141,60 @@ export interface AdminStats {
   projects: number;
   memories: number;
   apiKeys: number;
-  /** Arka uç eklediğinde: etkin uygulama bağlantısı sayısı. */
+  /** Etkin uygulama bağlantısı (MCP OAuth izni) sayısı. */
   oauthGrants?: number;
+  /** En az bir uygulama bağlantısı olan kullanıcı sayısı. */
+  connectedUsers?: number;
 }
 
-export type AdminUser = User & { apiKeyCount: number; memoryCount: number; oauthGrantCount?: number };
+export type AdminUser = User & {
+  apiKeyCount: number;
+  memoryCount: number;
+  oauthGrantCount?: number;
+  legacyApiKeyCount?: number;
+  /** Son giriş, panel etkinliği, uygulama ya da API anahtarı kullanımının en yenisi. */
+  lastSeenAt?: string | null;
+};
+
+export interface AdminConnectionUser {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+/** Yönetim: bir kullanıcının bir uygulamaya verdiği etkin izin. */
+export interface AdminConnection {
+  grantId: string;
+  user: AdminConnectionUser;
+  client: {
+    clientId: string;
+    name: string;
+    /** Üst veri belgesi (CIMD) ile doğrulanmış istemci. */
+    verified: boolean;
+    redirectHost: string | null;
+    redirectHosts?: string[];
+    registeredAt: string;
+  };
+  scope: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  refreshExpiresAt: string | null;
+}
+
+export interface AdminApiKey {
+  id: string;
+  user: AdminConnectionUser;
+  name: string;
+  keyPrefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AdminConnectionsPage {
+  connections: AdminConnection[];
+  nextCursor: string | null;
+  apiKeys: AdminApiKey[];
+}
 
 export interface MemoryPage {
   items: Memory[];
@@ -188,6 +237,9 @@ export interface Registration {
 export interface OAuthRequest {
   id: string;
   client: { name: string; uri?: string | null };
+  /** CIMD: istemci adı client_id adresinin alan adındaki belgeden gelir (alan adı doğrulanmış). */
+  verified?: boolean;
+  clientIdHost?: string;
   redirectHost: string;
   scopes: string[];
   expiresAt: string;
@@ -365,6 +417,15 @@ export const api = {
     request<{ user: User }>("POST", `/v1/admin/registrations/${enc(id)}/approve`),
   adminRejectRegistration: (id: string) =>
     request<{ user: User }>("POST", `/v1/admin/registrations/${enc(id)}/reject`),
+  adminConnections: (q: { userId?: string; clientQuery?: string; cursor?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.userId) p.set("userId", q.userId);
+    if (q.clientQuery) p.set("clientQuery", q.clientQuery);
+    if (q.cursor) p.set("cursor", q.cursor);
+    const qs = p.toString();
+    return request<AdminConnectionsPage>("GET", `/v1/admin/connections${qs ? `?${qs}` : ""}`);
+  },
+  adminRevokeConnection: (grantId: string) => request<void>("DELETE", `/v1/admin/connections/${enc(grantId)}`),
   adminResetLink: (id: string) =>
     request<{ url: string; expiresAt: string }>("POST", `/v1/admin/users/${enc(id)}/reset-link`),
 };
