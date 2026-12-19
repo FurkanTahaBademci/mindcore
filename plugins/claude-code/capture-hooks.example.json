@@ -1,0 +1,42 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:mindcore:mindcore",
+            "tool": "capture_messages",
+            "timeout": 10,
+            "input": {
+              "platform": "claude-code",
+              "sessionExternalId": "${session_id}",
+              "projectId": "<proje uuid>",
+              "scope": "personal",
+              "items": [{ "role": "user", "content": "${prompt}" }]
+            }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:mindcore:mindcore",
+            "tool": "capture_messages",
+            "timeout": 10,
+            "input": {
+              "platform": "claude-code",
+              "sessionExternalId": "${session_id}",
+              "projectId": "<proje uuid>",
+              "scope": "personal",
+              "items": [{ "role": "assistant", "content": "${last_assistant_message}" }]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

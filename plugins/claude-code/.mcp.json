@@ -2,10 +2,7 @@
   "mcpServers": {
     "mindcore": {
       "type": "http",
-      "url": "${MINDCORE_API_URL:-http://localhost:8787}/mcp",
-      "headers": {
-        "Authorization": "Bearer ${MINDCORE_API_KEY}"
-      }
+      "url": "${MINDCORE_URL:-https://mindcore.oynasakya.com}/mcp"
     }
   }
 }

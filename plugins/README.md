@@ -1,20 +1,30 @@
 # Platform eklentileri
 
-| Platform | Okuma (MCP) | Kayıt (capture) | Durum |
-|---|---|---|---|
-| Claude Code | `plugins/claude-code/.mcp.json` | Hooks: `Stop`, `SessionEnd` | Faz 1 |
-| OpenAI Codex | Uzak MCP sunucusu (`config.toml`) | Platformun sunduğu olay/oturum mekanizması araştırılacak | Faz 2 |
-| Cursor | `.cursor/mcp.json` | Uzantı API'si araştırılacak | Faz 2 |
-| Google Antigravity | MCP ayarları | Uzantı mekanizması araştırılacak | Faz 2 |
+| Platform | Bağlantı (MCP + OAuth) | Açık kayıt (`save_memory`) | Otomatik kayıt | Belge |
+|---|---|---|---|---|
+| Claude Code | Eklenti `.mcp.json` ya da `claude mcp add`, onay `/mcp` | Var | Var — `mcp_tool` kancaları (`UserPromptSubmit`, `Stop`), proje başına | [claude-code](./claude-code/README.md) |
+| OpenAI Codex | `~/.codex/config.toml`, onay `codex mcp login` | Var | Var — `mcp_tool` kancaları (`UserPromptSubmit`, `Stop`), proje başına | [codex](./codex/README.md) |
+| Cursor | `.cursor/mcp.json` ya da kurulum bağlantısı | Var | Yok — kancalar MCP aracı çağıramaz; kurallarla `save_memory` | [cursor](./cursor/README.md) |
+| Google Antigravity | `~/.gemini/config/mcp_config.json`, onay Uygulama/CLI | Var | Yok — kancalar yalnızca kabuk komutu; kurallarla `save_memory` | [antigravity](./antigravity/README.md) |
+| Diğer MCP istemcileri | Adresi ekleyin | Var | Yok | [generic](./generic/README.md) |
 
-Bütün platformlar **okuma** için aynı uç noktayı kullanır:
+Bütün platformlar aynı uç noktayı kullanır ve API anahtarı gerektirmez:
 
+```text
+https://mindcore.oynasakya.com/mcp      (Streamable HTTP, OAuth 2.1)
 ```
-URL:     <MINDCORE_API_URL>/mcp           (Streamable HTTP)
-Başlık:  Authorization: Bearer <MINDCORE_API_KEY>
-```
 
-Bu nedenle Faz 1'de her platform MCP ile hafızayı **okuyabilir** ve `save_memory`
-aracıyla **açıkça kayıt** yapabilir. Otomatik kayıt (capture) eklentileri her platformun
-resmî genişletme belgelerine göre ayrı ayrı yazılacaktır. Her eklenti yalnızca
-`POST /v1/memories/batch` sözleşmesine uymak zorundadır (bkz. `docs/ARCHITECTURE.md`).
+İstemci ilk bağlantıda tarayıcıyı açar; MINDCORE panelinde **Bağla** deyince bağlantı kurulur
+(bkz. `docs/MCP-OAUTH.md`).
+
+## Kayıt nasıl yapılır
+
+- **Açık kayıt:** Ajan, talimat dosyasındaki kurallara göre önemli anlarda (karar, kök neden,
+  proje kuralı, kullanıcı isteği) `save_memory` çağırır. Her platformda çalışır. Ortak talimat
+  parçası: [`generic/AGENTS.md`](./generic/AGENTS.md).
+- **Otomatik kayıt:** Platformun kanca sistemi, olay anında MINDCORE'un `capture_messages`
+  aracını **platformun kendi MCP bağlantısıyla** çağırır; ayrı anahtar ya da betik yoktur. Yalnızca
+  resmî olarak `mcp_tool` kanca türü sunan platformlarda yapılır. Varsayılan olarak kapalıdır;
+  kanca bloğu bir projenin ayar dosyasına eklenerek o proje için açılır.
+
+Hiçbir eklenti, kullanıcı bir projede açıkça açmadıkça konuşma içeriği göndermez.
