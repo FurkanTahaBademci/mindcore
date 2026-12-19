@@ -140,8 +140,8 @@ export function Landing() {
             <li>
               <h3>Biriksin</h3>
               <p>
-                İzin verdiğiniz projelerde oturumlar otomatik kaydedilir. Kayıt varsayılan olarak kapalıdır; proje bazında siz
-                açarsınız.
+                Claude Code ve Codex'te, izin verdiğiniz projelerde oturumlar otomatik kaydedilir. Diğer araçlar gerekeni
+                save_memory ile kaydeder. Otomatik kaydetme varsayılan olarak kapalıdır.
               </p>
             </li>
             <li>
@@ -158,19 +158,23 @@ export function Landing() {
           <div className="tools">
             <div>
               <strong>Claude Code</strong>
-              <span>MCP ile okuma, kancalarla otomatik kayıt</span>
-            </div>
-            <div>
-              <strong>Cursor</strong>
-              <span>MCP ile okuma ve açık kayıt</span>
+              <span>Okuma: MCP</span>
+              <span>Kayıt: otomatik (kancalarla)</span>
             </div>
             <div>
               <strong>Codex</strong>
-              <span>Uzak MCP sunucusu olarak</span>
+              <span>Okuma: MCP</span>
+              <span>Kayıt: otomatik (kancalarla)</span>
+            </div>
+            <div>
+              <strong>Cursor</strong>
+              <span>Okuma: MCP</span>
+              <span>Kayıt: açık (save_memory)</span>
             </div>
             <div>
               <strong>Antigravity</strong>
-              <span>MCP ayarlarından</span>
+              <span>Okuma: MCP</span>
+              <span>Kayıt: açık (save_memory)</span>
             </div>
           </div>
         </section>
@@ -182,12 +186,12 @@ export function Landing() {
               <dt>Kişisel</dt>
               <dd>Kaydı yalnızca siz görürsünüz. Varsayılan kapsam budur.</dd>
               <dt>Ekip</dt>
-              <dd>Aynı ekipteki kişiler görür; proje bir ekibe bağlıysa o ekip kullanılır.</dd>
+              <dd>Aynı ekipteki kişiler görür; proje bir ekibe bağlıysa o ekip kullanılır. (Ekiplerin panelden yönetimi yakında.)</dd>
               <dt>Organizasyon</dt>
               <dd>Organizasyonun tüm üyeleri görür.</dd>
             </dl>
             <p className="muted">
-              Kayıtlar sunucuya yazılmadan önce bilinen gizli anahtar biçimleri (API anahtarları, belirteçler, parolalar)
+              Kayıtlar sunucuya yazılmadan önce bilinen gizli anahtar biçimleri (API anahtarları, belirteçler, şifreler)
               maskelenir. Kendi kaydınızı istediğiniz an silebilirsiniz.
             </p>
           </div>
@@ -377,7 +381,7 @@ export function InviteAccept() {
           {info.status === "invalid" && (
             <>
               <div>
-                <h1>Bağlantı kullanılamıyor</h1>
+                <h1>Bu davet ya da sıfırlama bağlantısı kullanılamıyor</h1>
                 <p className="lede">{info.message}</p>
               </div>
               <Alert tone="info">
@@ -398,7 +402,7 @@ export function InviteAccept() {
                 <h1>{isReset ? "Yeni şifre belirleyin" : "MINDCORE'a hoş geldiniz"}</h1>
                 <p className="lede">
                   {isReset
-                    ? "Şifreniz değiştiğinde diğer cihazlardaki oturumlarınız kapatılır."
+                    ? "Yeni şifre kaydedildiğinde diğer cihazlardaki oturumlarınız ve bağlı uygulamalarınız kapatılır; araçları yeniden onaylamanız gerekir."
                     : "Hesabınızı etkinleştirmek için adınızı ve şifrenizi belirleyin."}
                 </p>
               </div>

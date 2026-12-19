@@ -55,7 +55,7 @@ const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard", label: "Genel bakış", icon: "home" },
   { to: "/memories", label: "Hafıza", icon: "memory" },
   { to: "/projects", label: "Projeler", icon: "folder" },
-  { to: "/connect", label: "Bağlan", icon: "link" },
+  { to: "/connect", label: "Araç bağla", icon: "link" },
 ];
 
 function initials(name: string) {
@@ -76,7 +76,10 @@ function UserMenu() {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      wrap.current?.querySelector<HTMLButtonElement>(".user-btn")?.focus();
     };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
@@ -90,22 +93,22 @@ function UserMenu() {
   return (
     <div className="sidebar-foot" ref={wrap}>
       {open && (
-        <div className="menu" role="menu" aria-label="Kullanıcı menüsü">
-          <Link role="menuitem" className="menu-item" to="/account" onClick={() => setOpen(false)}>
+        <div className="menu" id="user-menu" aria-label="Kullanıcı menüsü">
+          <Link className="menu-item" to="/account" onClick={() => setOpen(false)}>
             Hesap
             <Icon name="user" size={16} />
           </Link>
-          <Link role="menuitem" className="menu-item" to="/welcome" onClick={() => setOpen(false)}>
+          <Link className="menu-item" to="/welcome" onClick={() => setOpen(false)}>
             Kurulum rehberi
             <Icon name="rocket" size={16} />
           </Link>
-          <button role="menuitem" className="menu-item" onClick={toggle}>
+          <button type="button" className="menu-item" onClick={toggle}>
             {resolved === "dark" ? "Açık tema" : "Koyu tema"}
             <Icon name={resolved === "dark" ? "sun" : "moon"} size={16} />
           </button>
           <div className="menu-sep" />
           <button
-            role="menuitem"
+            type="button"
             className="menu-item"
             onClick={async () => {
               await logout();
@@ -117,7 +120,14 @@ function UserMenu() {
           </button>
         </div>
       )}
-      <button className="user-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button
+        type="button"
+        className="user-btn"
+        aria-expanded={open}
+        aria-controls={open ? "user-menu" : undefined}
+        title={user.displayName ? `${user.displayName} (${user.email})` : user.email}
+        onClick={() => setOpen((o) => !o)}
+      >
         <span className="avatar" aria-hidden="true">
           {initials(user.displayName || user.email)}
         </span>
@@ -136,18 +146,52 @@ export function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
 
+  // Menü kapandıktan sonra odağın gideceği yer. Menü açıkken içerik `inert` olduğundan odak,
+  // kapanış işlendikten sonra (aşağıdaki navOpen etkisinde) taşınır.
+  const restoreFocus = useRef<"toggle" | "main" | null>(null);
+  const navOpenRef = useRef(navOpen);
+  navOpenRef.current = navOpen;
+
   // Sayfa değişince mobil menüyü kapat ve odağı içeriğe taşı (ekran okuyucular için).
   useEffect(() => {
-    setNavOpen(false);
-    mainRef.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
+    if (navOpenRef.current) {
+      restoreFocus.current = "main";
+      setNavOpen(false);
+    } else {
+      mainRef.current?.focus({ preventScroll: true });
+    }
   }, [location.pathname]);
 
+  const closeNav = () => {
+    restoreFocus.current = "toggle";
+    setNavOpen(false);
+  };
+
+  // Mobil menü açıkken: odak menüye girer, arka plan `inert` (odak menüde kalır), Escape kapatır,
+  // pencere masaüstü genişliğine çıkarsa menü kapanır.
   useEffect(() => {
-    if (!navOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    if (!navOpen) {
+      const target = restoreFocus.current;
+      restoreFocus.current = null;
+      if (target === "main") mainRef.current?.focus({ preventScroll: true });
+      else if (target === "toggle") document.getElementById("nav-toggle")?.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>("#sidebar .nav a")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeNav();
+    };
+    const mq = window.matchMedia("(min-width: 861px)");
+    const onMq = () => {
+      if (mq.matches) setNavOpen(false);
+    };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    mq.addEventListener("change", onMq);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      mq.removeEventListener("change", onMq);
+    };
   }, [navOpen]);
 
   return (
@@ -157,6 +201,7 @@ export function AppShell() {
       </a>
       <aside className="sidebar" id="sidebar" aria-label="Ana menü">
         <Brand to="/dashboard" />
+        <Button variant="ghost" icon="close" className="sidebar-close" aria-label="Menüyü kapat" onClick={closeNav} />
         <nav className="nav">
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end}>
@@ -176,10 +221,11 @@ export function AppShell() {
         </nav>
         <UserMenu />
       </aside>
-      {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />}
-      <div style={{ minWidth: 0 }}>
+      {navOpen && <div className="scrim" onClick={closeNav} aria-hidden="true" />}
+      <div style={{ minWidth: 0 }} inert={navOpen}>
         <header className="topbar">
           <Button
+            id="nav-toggle"
             variant="ghost"
             icon={navOpen ? "close" : "menu"}
             aria-label={navOpen ? "Menüyü kapat" : "Menüyü aç"}

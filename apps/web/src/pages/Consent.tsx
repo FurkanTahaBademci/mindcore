@@ -5,7 +5,7 @@ import { useAuth } from "../lib/auth.tsx";
 import { formatDateTime } from "../lib/format.tsx";
 import { useTitle } from "../lib/hooks.tsx";
 import { FullscreenLoader } from "../components/Layout.tsx";
-import { Alert, Button, Icon } from "../components/ui.tsx";
+import { Alert, Button, Icon, type IconName } from "../components/ui.tsx";
 import { PublicLayout } from "./Public.tsx";
 
 /** Bilinen yerel / uygulama yönlendirmeleri; diğerleri bir web sitesidir ve daha dikkatli bakılmalıdır. */
@@ -101,7 +101,7 @@ export function Consent() {
               </div>
               <div className="row">
                 <Link className="btn" to="/connect">
-                  Bağlantı seçenekleri
+                  Araç bağla
                 </Link>
                 <Link className="btn btn-ghost" to="/dashboard">
                   Panele git
@@ -130,6 +130,21 @@ export function Consent() {
   );
 }
 
+const SCOPE_PERMISSIONS: Record<string, { icon: IconName; text: string }[]> = {
+  mcp: [
+    { icon: "search", text: "Hafızada arama ve bağlam getirme" },
+    { icon: "memory", text: "Hafızaya yeni kayıt ekleme (otomatik kaydetme dahil)" },
+    { icon: "folder", text: "Projelerinizi listeleme" },
+  ],
+};
+
+function scopePermissions(scopes: string[]) {
+  const list = (scopes.length ? scopes : ["mcp"]).flatMap(
+    (s) => SCOPE_PERMISSIONS[s] ?? [{ icon: "info" as IconName, text: `Bilinmeyen izin: ${s}` }],
+  );
+  return list;
+}
+
 function ConsentCard({
   req,
   email,
@@ -151,7 +166,10 @@ function ConsentCard({
   return (
     <>
       <div>
-        <h1>{req.client.name} bağlanmak istiyor</h1>
+        <h1>“{req.client.name}” adlı uygulama bağlanmak istiyor</h1>
+        <p className="small muted" style={{ marginTop: 6 }}>
+          Uygulama adı uygulamanın kendisi tarafından bildirilir.
+        </p>
         <p className="lede">
           Bu uygulama MINDCORE hafızanızı MCP üzerinden okuyup kayıt ekleyebilecek. Yalnızca sizin görebildiğiniz kayıtlara
           erişir; şifrenizi ve hesap ayarlarınızı göremez.
@@ -174,15 +192,11 @@ function ConsentCard({
         <div className="consent-row">
           <span className="consent-label">Verilecek izinler</span>
           <ul className="consent-list">
-            <li>
-              <Icon name="search" size={16} /> Hafızada arama ve bağlam getirme
-            </li>
-            <li>
-              <Icon name="memory" size={16} /> Hafızaya yeni kayıt ekleme
-            </li>
-            <li>
-              <Icon name="folder" size={16} /> Projelerinizi listeleme
-            </li>
+            {scopePermissions(req.scopes).map((p) => (
+              <li key={p.text}>
+                <Icon name={p.icon} size={16} /> {p.text}
+              </li>
+            ))}
           </ul>
         </div>
       </div>
@@ -194,20 +208,33 @@ function ConsentCard({
         </Alert>
       ) : (
         <p className="small muted">
-          Bu isteği az önce bir araçtan siz başlatmadıysanız reddedin. İzni istediğiniz an “Bağlan” sayfasından
-          kaldırabilirsiniz.
+          Bu isteği az önce bir araçtan siz başlatmadıysanız reddedin. Bağlı uygulamayı istediğiniz an “Araç bağla”
+          sayfasından kaldırabilirsiniz.
         </p>
       )}
 
       {error && <Alert tone="error">{error}</Alert>}
 
       <div className="row consent-actions">
-        <Button variant="primary" size="lg" loading={busy === "approve"} disabled={!!busy} onClick={onApprove}>
-          Bağla
-        </Button>
-        <Button size="lg" loading={busy === "deny"} disabled={!!busy} onClick={onDeny}>
-          Reddet
-        </Button>
+        {host.tone === "warn" ? (
+          <>
+            <Button variant="primary" size="lg" loading={busy === "deny"} disabled={!!busy} onClick={onDeny}>
+              Reddet
+            </Button>
+            <Button size="lg" loading={busy === "approve"} disabled={!!busy} onClick={onApprove}>
+              Yine de bağla
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" size="lg" loading={busy === "approve"} disabled={!!busy} onClick={onApprove}>
+              Bağla
+            </Button>
+            <Button size="lg" loading={busy === "deny"} disabled={!!busy} onClick={onDeny}>
+              Reddet
+            </Button>
+          </>
+        )}
       </div>
       <p className="small muted">Bu istek {formatDateTime(req.expiresAt)} tarihine kadar geçerli.</p>
     </>

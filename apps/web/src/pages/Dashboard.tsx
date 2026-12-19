@@ -109,7 +109,9 @@ export function Dashboard() {
   }
 
   const firstName = (me.user.displayName || me.user.email).split(/\s+/)[0];
-  const ownMemories = o?.embeddings?.enabled ? o.embeddings.done + o.embeddings.pending + o.embeddings.failed : null;
+  const ownMemories =
+    me.stats?.memoryCount ??
+    (o?.embeddings?.enabled ? o.embeddings.done + o.embeddings.pending + o.embeddings.failed : null);
   const saved =
     o?.stats && o.stats.baseline_tokens > 0
       ? Math.max(0, Math.round((1 - o.stats.returned_tokens / o.stats.baseline_tokens) * 100))
@@ -135,14 +137,14 @@ export function Dashboard() {
           <Stat
             label="Kayıtlarınız"
             value={ownMemories === null ? "—" : formatNumber(ownMemories)}
-            sub={ownMemories === null ? "Sayım için anlamsal arama açık olmalı" : "Sizin yazdığınız"}
+            sub={ownMemories === null ? "Sayı şu an alınamıyor" : "Size ait kayıtlar"}
           />
           <Stat label="Projeler" value={formatNumber(o.projects.length)} sub={`${me.orgs.length} organizasyonda`} />
           <Stat label="Bağlı uygulama" value={o.grants === null ? "—" : formatNumber(o.grants.length)} />
           <Stat
             label="Bağlam istekleri"
             value={o.stats ? formatNumber(o.stats.requests) : "—"}
-            sub={saved !== null ? `Tüm geçmişe göre %${saved} daha az token` : o.stats ? `Ort. ${o.stats.avg_latency_ms} ms` : undefined}
+            sub={saved !== null ? `Projenin tüm hafızasına göre %${saved} daha az token` : o.stats ? `Ort. ${o.stats.avg_latency_ms} ms` : undefined}
           />
         </div>
       )}

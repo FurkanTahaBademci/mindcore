@@ -4,12 +4,47 @@ import { api, type Project } from "../lib/api.tsx";
 import { useMe } from "../lib/auth.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { dismissOnboarding } from "../lib/onboarding.tsx";
-import { mcpUrl, mindcoreJson } from "../lib/snippets.tsx";
+import { mcpUrl } from "../lib/snippets.tsx";
+import { CaptureInstructions } from "../components/Capture.tsx";
 import { ConnectOptions } from "./Connect.tsx";
 import { ProjectForm } from "./Projects.tsx";
-import { Alert, Button, CodeBlock, ErrorState, Field, Loading } from "../components/ui.tsx";
+import { Alert, Button, ErrorState, Field, Loading } from "../components/ui.tsx";
 
-const STEPS = ["Aracını bağla", "Otomatik kayıt", "Hazır"] as const;
+const STEPS = ["Aracınızı bağlayın", "Otomatik kaydetme", "Hazır"] as const;
+
+/**
+ * Bağlantı onayını izler: açılışta mevcut bağlı uygulamaları alır, 3 sn'de bir yeniden sorar ve
+ * yeni bir bağlantı görünce adını döndürür. Uç yoksa (404) ya da hata olursa izlemeyi bırakır.
+ */
+function useNewGrant(active: boolean) {
+  const [connected, setConnected] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active || connected) return;
+    let alive = true;
+    let known: Set<string> | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        const { grants } = await api.oauthGrants();
+        if (!alive) return;
+        if (known === null) known = new Set(grants.map((g) => g.id));
+        else {
+          const fresh = grants.find((g) => !known!.has(g.id));
+          if (fresh) return setConnected(fresh.client.name);
+        }
+        timer = setTimeout(tick, 3000);
+      } catch {
+        /* uç yok ya da geçici hata: sessizce bırak */
+      }
+    };
+    void tick();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [active, connected]);
+  return connected;
+}
 
 export function Onboarding() {
   useTitle("Kurulum rehberi");
@@ -17,6 +52,7 @@ export function Onboarding() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [step, setStep] = useState(params.get("step") === "capture" ? 1 : 0);
+  const connected = useNewGrant(step === 0);
 
   useEffect(() => {
     document.getElementById("wizard-title")?.focus();
@@ -61,16 +97,23 @@ export function Onboarding() {
                 <h2 id="wizard-title" tabIndex={-1}>
                   Aracınızı bağlayın
                 </h2>
-                <p className="muted">
-                  Kullandığınız aracı seçin. Bağlantı sırasında tarayıcıda bir onay ekranı açılır; doğru hesapla oturum
-                  açtığınızı ve adresi kontrol edip <strong>Bağla</strong> deyin.
-                </p>
+                <p className="muted">Kullandığınız aracı seçin ve yönergeyi izleyin.</p>
               </div>
               <ConnectOptions />
+              <div aria-live="polite">
+                {connected ? (
+                  <Alert tone="ok">✓ {connected} bağlandı.</Alert>
+                ) : (
+                  <p className="small muted row" style={{ gap: 8 }}>
+                    <span className="spinner" aria-hidden="true" style={{ width: 14, height: 14 }} />
+                    Onay bekleniyor; bağlandığınızda burada göreceksiniz.
+                  </p>
+                )}
+              </div>
               <div className="wizard-nav">
                 <span />
-                <Button variant="primary" onClick={() => setStep(1)}>
-                  Devam et
+                <Button variant={connected ? "primary" : "default"} onClick={() => setStep(1)}>
+                  {connected ? "Devam et" : "Bağlamadan devam et"}
                 </Button>
               </div>
             </>
@@ -86,7 +129,7 @@ export function Onboarding() {
                 </h2>
                 <p className="muted">
                   Aracınızda yeni bir oturum açın ve örneğin “bu projede veritabanı hakkında daha önce ne karar verdik?” diye
-                  sorun; araç <code>get_context</code> ile hafızaya bakar. Bağladığınız araçları “Bağlan” sayfasında
+                  sorun; araç <code>get_context</code> ile hafızaya bakar. Bağlı uygulamalarınızı “Araç bağla” sayfasında
                   görebilir ve kaldırabilirsiniz.
                 </p>
               </div>
@@ -130,12 +173,12 @@ function CaptureStep({ onBack, onNext }: { onBack: () => void; onNext: () => voi
     <>
       <div className="stack">
         <h2 id="wizard-title" tabIndex={-1}>
-          Otomatik kaydı açın (isteğe bağlı)
+          Otomatik kaydetmeyi açın (isteğe bağlı)
         </h2>
         <p className="muted">
-          Kayıt varsayılan olarak kapalıdır ve proje bazında açılır. Bir depoda açmak için o deponun köküne{" "}
-          <code>.mindcore.json</code> dosyasını koyun; oturumlar az önce kurduğunuz MCP bağlantısı üzerinden kaydedilir.
-          Dosyayı <code>.gitignore</code>'a eklemeniz önerilir.
+          Otomatik kaydetme varsayılan olarak kapalıdır ve proje bazında açılır. Claude Code ve Codex'te projenin ayar dosyasına bir
+          kanca bloğu eklersiniz; kayıt az önce kurduğunuz MCP bağlantısı üzerinden yapılır. Cursor ve Antigravity'de
+          otomatik kaydetme yoktur; bir kural dosyasıyla ajan önemli anları kendisi kaydeder.
         </p>
       </div>
 
@@ -186,10 +229,10 @@ function CaptureStep({ onBack, onNext }: { onBack: () => void; onNext: () => voi
 
       {selected && !creating && (
         <div className="stack">
-          <CodeBlock title=".mindcore.json" code={mindcoreJson(selected.orgId, selected.id)} />
+          <CaptureInstructions projectId={selected.id} />
           <p className="small muted">
             <code>scope</code>: <code>personal</code> yalnızca sizin, <code>team</code> ekibinizin, <code>org</code> tüm
-            organizasyonun görmesi içindir. Gizli anahtar biçimleri kayıttan önce sunucuda maskelenir.
+            organizasyonun görmesi içindir.
           </p>
         </div>
       )}

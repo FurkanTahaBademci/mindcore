@@ -118,7 +118,7 @@ function ChangePassword({ email }: { email: string }) {
         <h2 id="pw">Şifreyi değiştir</h2>
       </div>
       <form className="card card-pad form" onSubmit={submit} style={{ maxWidth: 560 }}>
-        {done && <Alert tone="ok">Şifreniz değiştirildi. Diğer cihazlardaki oturumlarınız kapatıldı.</Alert>}
+        {done && <Alert tone="ok">Şifreniz değiştirildi. Diğer cihazlardaki panel oturumlarınız kapatıldı; bağlı uygulamalarınız çalışmaya devam eder.</Alert>}
         {error && <Alert tone="error">{error}</Alert>}
         <input type="email" autoComplete="username" value={email} readOnly hidden />
         <Field label="Mevcut şifre">
@@ -165,7 +165,7 @@ function ChangePassword({ email }: { email: string }) {
           <Button type="submit" variant="primary" loading={busy}>
             Şifreyi değiştir
           </Button>
-          <span className="small muted">Bağlı uygulamalarınız etkilenmez.</span>
+          <span className="small muted">Bağlı uygulamalarınız etkilenmez (şifre sıfırlama bağlantısı ise onları da kapatır).</span>
         </div>
       </form>
     </section>
@@ -179,7 +179,7 @@ function ChangePassword({ email }: { email: string }) {
 function LegacyKeys() {
   const toast = useToast();
   const keys = useAsync<ApiKey[]>(() => api.apiKeys(), []);
-  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [revoking, setRevoking] = useState<ApiKey | "all" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -191,9 +191,11 @@ function LegacyKeys() {
     setBusy(true);
     setError(null);
     try {
-      await api.revokeApiKey(revoking.id);
-      keys.setData((xs) => xs.map((k) => (k.id === revoking.id ? { ...k, revokedAt: new Date().toISOString() } : k)));
-      toast("Anahtar iptal edildi");
+      const ids = revoking === "all" ? active.map((k) => k.id) : [revoking.id];
+      for (const id of ids) await api.revokeApiKey(id);
+      const now = new Date().toISOString();
+      keys.setData((xs) => xs.map((k) => (ids.includes(k.id) ? { ...k, revokedAt: now } : k)));
+      toast(ids.length > 1 ? "Tüm anahtarlar iptal edildi" : "Anahtar iptal edildi");
       setRevoking(null);
     } catch (err) {
       setError(errorMessage(err));
@@ -206,6 +208,18 @@ function LegacyKeys() {
     <section className="section" aria-labelledby="legacy-keys">
       <div className="section-head">
         <h2 id="legacy-keys">Eski API anahtarları</h2>
+        {active.length > 1 && (
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => {
+              setError(null);
+              setRevoking("all");
+            }}
+          >
+            Tümünü iptal et
+          </Button>
+        )}
       </div>
       <p className="muted small" style={{ maxWidth: "64ch" }}>
         Araçlar artık MCP bağlantısıyla, onay ekranı üzerinden bağlanır. Aşağıdaki anahtarlar önceki kurulumlardan kalmıştır;
@@ -231,8 +245,8 @@ function LegacyKeys() {
                 <td>
                   <code>{k.keyPrefix}…</code>
                 </td>
-                <td className="muted">{formatDate(k.createdAt)}</td>
-                <td className="muted">{k.lastUsedAt ? formatRelative(k.lastUsedAt) : "Hiç kullanılmadı"}</td>
+                <td className="muted" data-label="Oluşturulma">{formatDate(k.createdAt)}</td>
+                <td className="muted" data-label="Son kullanım">{k.lastUsedAt ? formatRelative(k.lastUsedAt) : "Hiç kullanılmadı"}</td>
                 <td className="actions">
                   <Button
                     size="sm"
@@ -252,8 +266,10 @@ function LegacyKeys() {
       </div>
       <ConfirmDialog
         open={!!revoking}
-        title={`“${revoking?.name ?? ""}” iptal edilsin mi?`}
-        confirmLabel="Anahtarı iptal et"
+        title={
+          revoking === "all" ? `${active.length} anahtarın tümü iptal edilsin mi?` : `“${revoking?.name ?? ""}” iptal edilsin mi?`
+        }
+        confirmLabel={revoking === "all" ? "Tümünü iptal et" : "Anahtarı iptal et"}
         busy={busy}
         error={error}
         onConfirm={revoke}

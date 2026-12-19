@@ -6,7 +6,7 @@ import { formatDateTime, formatNumber, KIND_LABELS, platformLabel, SCOPE_LABELS 
 import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
-import { Button, ConfirmDialog, Empty, ErrorState, Icon, KindTag, Loading, useToast } from "../components/ui.tsx";
+import { Button, ConfirmDialog, CopyButton, Empty, ErrorState, Icon, KindTag, Loading, useToast } from "../components/ui.tsx";
 
 const MODES: { value: SearchMode; label: string; hint: string }[] = [
   { value: "hybrid", label: "Karma", hint: "Kelime ve anlam aramasını birleştirir" },
@@ -39,12 +39,41 @@ export function Memories() {
       return {
         kind: "search" as const,
         items: await api.searchMemories({ query: q.trim(), mode, kinds: kinds.length ? kinds : undefined, limit: 30, ...scope }),
+        nextCursor: null as string | null,
       };
     }
-    // Son kayıtlar uç noktası tür filtresi almaz; tür seçimi istemcide uygulanır.
-    const items = await api.recentMemories({ ...scope, limit: 100 });
-    return { kind: "recent" as const, items: kinds.length ? items.filter((m) => kinds.includes(m.kind)) : items };
+    // Tür filtresi sunucuya da gönderilir; desteklemeyen sürümler için istemcide de uygulanır.
+    const page = await api.memoriesPage({ ...scope, limit: 50, kinds: kinds.length ? kinds.join(",") : undefined });
+    return {
+      kind: "recent" as const,
+      items: kinds.length ? page.items.filter((m) => kinds.includes(m.kind)) : page.items,
+      nextCursor: page.nextCursor,
+    };
   }, [q, mode, projectId, orgId, kinds.join(",")]);
+
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  async function loadMore(cursor: string) {
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await api.memoriesPage({
+        orgId: orgId || undefined,
+        projectId: projectId || undefined,
+        limit: 50,
+        kinds: kinds.length ? kinds.join(",") : undefined,
+        cursor,
+      });
+      const fresh = kinds.length ? page.items.filter((m) => kinds.includes(m.kind)) : page.items;
+      results.setData((d) =>
+        d.kind === "recent" ? { ...d, items: [...d.items, ...fresh], nextCursor: page.nextCursor } : d,
+      );
+    } catch (err) {
+      setMoreError(errorMessage(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   function update(next: Record<string, string | null>) {
     const p = new URLSearchParams(params);
@@ -205,6 +234,14 @@ export function Memories() {
         ) : (
           <div style={{ opacity: state.status === "loading" ? 0.6 : 1 }}>
             <MemoryList items={data.items} projects={projectList} />
+            {data.nextCursor && (
+              <div className="row" style={{ justifyContent: "center", marginTop: 14 }}>
+                <Button loading={loadingMore} onClick={() => void loadMore(data.nextCursor!)}>
+                  Daha fazla yükle
+                </Button>
+              </div>
+            )}
+            {moreError && <ErrorState message={moreError} />}
           </div>
         )}
       </section>
@@ -267,15 +304,26 @@ export function MemoryDetail() {
                 {m.title ?? m.filePath ?? "Başlıksız kayıt"}
               </h1>
             </div>
-            {isOwner && (
-              <Button variant="danger" icon="trash" onClick={() => setConfirm(true)}>
-                Kaydı sil
-              </Button>
-            )}
+            <div className="row">
+              <CopyButton text={m.content} label="İçeriği kopyala" size="md" />
+              {isOwner && (
+                <Button variant="danger" icon="trash" onClick={() => setConfirm(true)}>
+                  Kaydı sil
+                </Button>
+              )}
+            </div>
           </div>
           <div className="detail">
             <article className="card detail-body" aria-label="Kayıt içeriği">
-              <pre>{m.content}</pre>
+              <pre
+                style={
+                  m.kind === "code" || m.kind === "file"
+                    ? undefined
+                    : { fontFamily: "var(--font-sans)", fontSize: "var(--step-0)", lineHeight: 1.65 }
+                }
+              >
+                {m.content}
+              </pre>
             </article>
             <aside className="card">
               <dl className="facts">
@@ -329,7 +377,7 @@ export function MemoryDetail() {
                 )}
                 <div>
                   <dt>Sahibi</dt>
-                  <dd>{isOwner ? "Siz" : "Başka bir üye"}</dd>
+                  <dd>{isOwner ? "Siz" : (m.ownerName ?? "Başka bir üye")}</dd>
                 </div>
               </dl>
             </aside>

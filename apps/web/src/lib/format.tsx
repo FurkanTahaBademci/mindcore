@@ -44,7 +44,7 @@ export const SCOPE_LABELS: Record<Scope, string> = {
 
 export const STATUS_LABELS: Record<UserStatus, string> = {
   invited: "Davet edildi",
-  active: "Aktif",
+  active: "Etkin",
   suspended: "Askıda",
 };
 
@@ -59,7 +59,7 @@ export const PLATFORM_LABELS: Record<string, string> = {
 
 export const ROLE_LABELS: Record<string, string> = {
   owner: "Sahip",
-  admin: "Yönetici",
+  admin: "Organizasyon yöneticisi",
   member: "Üye",
 };
 

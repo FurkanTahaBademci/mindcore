@@ -4,9 +4,9 @@ import { api, errorMessage, type Org, type Project } from "../lib/api.tsx";
 import { useMe } from "../lib/auth.tsx";
 import { formatDate, ROLE_LABELS, slugify } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
-import { mindcoreJson } from "../lib/snippets.tsx";
+import { CaptureInstructions } from "../components/Capture.tsx";
 import { PageHead } from "../components/Layout.tsx";
-import { Alert, Button, CodeBlock, Empty, ErrorState, Field, Loading, useToast } from "../components/ui.tsx";
+import { Alert, Button, Empty, ErrorState, Field, Loading, useToast } from "../components/ui.tsx";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -242,13 +242,13 @@ function ProjectRow({ project: p, open, onToggle }: { project: Project; open: bo
         <td>
           <code>{p.slug}</code>
         </td>
-        <td className="muted">{formatDate(p.createdAt)}</td>
+        <td className="muted" data-label="Oluşturulma">{formatDate(p.createdAt)}</td>
         <td className="actions">
           <Link className="btn btn-sm btn-ghost" to={`/memories?project=${p.id}`}>
             Kayıtlar
           </Link>
           <Button size="sm" aria-expanded={open} onClick={onToggle}>
-            {open ? "Gizle" : "Kayıt ayarı"}
+            {open ? "Gizle" : "Otomatik kaydetmeyi aç"}
           </Button>
         </td>
       </tr>
@@ -257,11 +257,11 @@ function ProjectRow({ project: p, open, onToggle }: { project: Project; open: bo
           <td colSpan={4} style={{ background: "var(--surface-2)" }}>
             <div className="stack">
               <p className="small muted">
-                Bu dosyayı deponun köküne <code>.mindcore.json</code> adıyla koyun. Bu projede oturumlar MCP bağlantısı
-                üzerinden otomatik kaydedilir. <code>scope</code> değerini <code>team</code> ya da <code>org</code> yaparak
-                kayıtları paylaşabilirsiniz.
+                Bu projede oturumları kaydetmek için kullandığınız aracı seçin. Parçalarda bu projenin kimliği hazır:{" "}
+                <code>{p.id}</code>. <code>scope</code> değerini <code>team</code> ya da <code>org</code> yaparak kayıtları
+                paylaşabilirsiniz.
               </p>
-              <CodeBlock title=".mindcore.json" code={mindcoreJson(p.orgId, p.id)} />
+              <CaptureInstructions projectId={p.id} />
             </div>
           </td>
         </tr>

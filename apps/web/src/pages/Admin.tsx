@@ -33,6 +33,9 @@ export function Admin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ title: string; url: string; note: string } | null>(null);
+  const [prefill, setPrefill] = useState<{ seq: number; email: string; displayName: string; isAdmin: boolean } | null>(
+    null,
+  );
 
   function refreshAll() {
     void stats.reload();
@@ -47,7 +50,7 @@ export function Admin() {
     try {
       if (action.type === "revoke-invite") {
         await api.adminRevokeInvitation(action.invitation.id);
-        toast("Bağlantı geri alındı");
+        toast(action.invitation.kind === "reset" ? "Sıfırlama bağlantısı geri alındı" : "Davet geri alındı");
       } else if (action.type === "reset") {
         const r = await api.adminResetLink(action.user.id);
         setLink({
@@ -69,8 +72,8 @@ export function Admin() {
             : action.type === "activate"
               ? "Kullanıcı yeniden etkinleştirildi"
               : action.type === "make-admin"
-                ? "Yönetici yetkisi verildi"
-                : "Yönetici yetkisi kaldırıldı",
+                ? "Platform yöneticisi yetkisi verildi"
+                : "Platform yöneticisi yetkisi kaldırıldı",
         );
       }
       setAction(null);
@@ -108,7 +111,9 @@ export function Admin() {
       )}
 
       <InviteForm
-        orgs={me.orgs}
+        key={prefill?.seq ?? 0}
+        initial={prefill ?? undefined}
+        orgs={me.orgs.filter((o) => o.role === "owner" || o.role === "admin")}
         onInvited={(title, url, note) => {
           setLink({ title, url, note });
           refreshAll();
@@ -133,6 +138,10 @@ export function Admin() {
             users={users.state.data}
             selfId={me.user.id}
             invites={inviteList}
+            onReinvite={(u) => {
+              setPrefill((p) => ({ seq: (p?.seq ?? 0) + 1, email: u.email, displayName: u.displayName, isAdmin: u.isAdmin }));
+              document.getElementById("invite")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
             onAction={(a) => {
               setError(null);
               setAction(a);
@@ -143,7 +152,7 @@ export function Admin() {
 
       <section className="section" aria-labelledby="invites">
         <div className="section-head">
-          <h2 id="invites">Bekleyen bağlantılar</h2>
+          <h2 id="invites">Bekleyen davetler ve sıfırlamalar</h2>
         </div>
         {invites.state.status === "error" ? (
           <ErrorState message={invites.state.error} onRetry={invites.reload} />
@@ -176,8 +185,8 @@ export function Admin() {
                     <td>
                       <span className="badge">{inv.kind === "reset" ? "Şifre sıfırlama" : "Davet"}</span>
                     </td>
-                    <td className="muted">{inv.invitedBy?.displayName ?? "Komut satırı"}</td>
-                    <td className="muted">{formatDateTime(inv.expiresAt)}</td>
+                    <td className="muted" data-label="Oluşturan">{inv.invitedBy?.displayName ?? "Komut satırı"}</td>
+                    <td className="muted" data-label="Son geçerlilik">{formatDateTime(inv.expiresAt)}</td>
                     <td className="actions">
                       <Button
                         size="sm"
@@ -238,27 +247,27 @@ function describe(a: Action): { title: string; body: string; confirm: string; to
     case "suspend":
       return {
         title: `${name} askıya alınsın mı?`,
-        body: "Panel oturumları, API anahtarları ve MCP bağlantısı hemen çalışmaz olur. Kayıtları silinmez; dilediğiniz an yeniden etkinleştirebilirsiniz.",
+        body: "Panel oturumları ve uygulama bağlantıları hemen kapanır. Kayıtları silinmez; dilediğiniz an yeniden etkinleştirebilirsiniz.",
         confirm: "Askıya al",
         tone: "danger",
       };
     case "activate":
       return {
         title: `${name} yeniden etkinleştirilsin mi?`,
-        body: "Kullanıcı mevcut şifresi ve API anahtarlarıyla tekrar erişebilir.",
+        body: "Kullanıcı mevcut şifresiyle tekrar giriş yapabilir. Askıya alınırken kaldırılan uygulama bağlantılarını yeniden onaylaması gerekir.",
         confirm: "Etkinleştir",
         tone: "primary",
       };
     case "make-admin":
       return {
         title: `${name} platform yöneticisi yapılsın mı?`,
-        body: "Yöneticiler tüm kullanıcıları görür, davet eder, askıya alır ve yetki verebilir.",
-        confirm: "Yönetici yap",
+        body: "Platform yöneticileri tüm kullanıcıları görür, davet eder, askıya alır ve yetki verebilir.",
+        confirm: "Platform yöneticisi yap",
         tone: "primary",
       };
     case "remove-admin":
       return {
-        title: `${name} için yönetici yetkisi kaldırılsın mı?`,
+        title: `${name} için platform yöneticisi yetkisi kaldırılsın mı?`,
         body: "Kullanıcı normal hesap olarak devam eder; kayıtları ve organizasyon rolleri değişmez.",
         confirm: "Yetkiyi kaldır",
         tone: "danger",
@@ -266,7 +275,7 @@ function describe(a: Action): { title: string; body: string; confirm: string; to
     case "reset":
       return {
         title: `${name} için şifre sıfırlama bağlantısı oluşturulsun mu?`,
-        body: "24 saat geçerli, tek kullanımlık bir bağlantı üretilir. Kullanıcı yeni şifre belirleyene kadar mevcut şifresi çalışmaya devam eder.",
+        body: "24 saat geçerli, tek kullanımlık bir bağlantı üretilir. Kullanıcı yeni şifre belirleyene kadar mevcut şifresi çalışmaya devam eder; yeni şifreyle birlikte bağlı uygulamaları da kapanır.",
         confirm: "Bağlantı oluştur",
         tone: "primary",
       };
@@ -279,8 +288,10 @@ function StatsPanel({ state, onRetry }: { state: Async<AdminStats>; onRetry: () 
   const cell = (label: string, value: number | undefined, sub?: string) => (
     <div className="stat">
       <span className="stat-label">{label}</span>
-      {value === undefined ? (
+      {!s ? (
         <span className="skeleton" style={{ width: "40%", height: 28 }} />
+      ) : value === undefined ? (
+        <span className="stat-value">—</span>
       ) : (
         <span className="stat-value">{formatNumber(value)}</span>
       )}
@@ -294,11 +305,11 @@ function StatsPanel({ state, onRetry }: { state: Async<AdminStats>; onRetry: () 
         s?.users.total,
         s ? `${s.users.active} aktif, ${s.users.invited} davetli, ${s.users.suspended} askıda` : undefined,
       )}
-      {cell("Yöneticiler", s?.users.admins)}
+      {cell("Platform yöneticileri", s?.users.admins)}
       {cell("Organizasyonlar", s?.orgs)}
       {cell("Projeler", s?.projects)}
       {cell("Kayıtlar", s?.memories)}
-      {cell("API anahtarları", s?.apiKeys)}
+      {cell("Bağlı uygulamalar", s?.oauthGrants)}
     </div>
   );
 }
@@ -308,11 +319,13 @@ function UsersTable({
   selfId,
   invites,
   onAction,
+  onReinvite,
 }: {
   users: AdminUser[];
   selfId: string;
   invites: PendingInvitation[];
   onAction: (a: Action) => void;
+  onReinvite: (u: AdminUser) => void;
 }) {
   if (users.length === 0) {
     return (
@@ -333,7 +346,7 @@ function UsersTable({
               Kayıt
             </th>
             <th scope="col" className="num">
-              Anahtar
+              Bağlı uygulama
             </th>
             <th scope="col" className="actions">
               <span className="sr-only">İşlemler</span>
@@ -347,33 +360,40 @@ function UsersTable({
             return (
               <tr key={u.id}>
                 <td>
-                  <div style={{ fontWeight: 600 }}>
-                    {u.displayName || "—"} {self && <span className="muted small">(siz)</span>}
+                  <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>
+                    {u.displayName || u.email} {self && <span className="muted small">(siz)</span>}
                   </div>
-                  <div className="small muted" style={{ overflowWrap: "anywhere" }}>
-                    {u.email}
-                  </div>
+                  {u.displayName && (
+                    <div className="small muted" style={{ overflowWrap: "anywhere" }}>
+                      {u.email}
+                    </div>
+                  )}
                 </td>
                 <td>
                   <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
                     <StatusBadge status={u.status} />
-                    {u.isAdmin && <span className="badge badge-admin">Yönetici</span>}
+                    {u.isAdmin && <span className="badge badge-admin">Platform yöneticisi</span>}
                   </div>
                 </td>
-                <td className="muted" title={u.lastLoginAt ? formatDateTime(u.lastLoginAt) : undefined}>
+                <td className="muted" data-label="Son giriş" title={u.lastLoginAt ? formatDateTime(u.lastLoginAt) : undefined}>
                   {u.lastLoginAt ? formatRelative(u.lastLoginAt) : "Hiç"}
                 </td>
-                <td className="num">{formatNumber(u.memoryCount)}</td>
-                <td className="num">{formatNumber(u.apiKeyCount)}</td>
+                <td className="num" data-label="Kayıt">{formatNumber(u.memoryCount)}</td>
+                <td className="num" data-label="Bağlı uygulama">{u.oauthGrantCount === undefined ? "—" : formatNumber(u.oauthGrantCount)}</td>
                 <td className="actions">
                   {self ? (
                     <span className="small muted">Kendi hesabınız</span>
                   ) : (
-                    <div className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                      {u.status === "active" && (
+                    <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                      {u.status === "active" && !u.isAdmin && (
                         <Button size="sm" variant="ghost" onClick={() => onAction({ type: "reset", user: u })}>
                           Sıfırlama bağlantısı
                         </Button>
+                      )}
+                      {u.status === "active" && u.isAdmin && (
+                        <span className="small muted" title="Platform yöneticilerinin şifresi panelden sıfırlanamaz">
+                          Yöneticiler için sunucuda <code>mindcore-admin invite-link</code>
+                        </span>
                       )}
                       {u.status !== "invited" && (
                         <Button
@@ -381,7 +401,7 @@ function UsersTable({
                           variant="ghost"
                           onClick={() => onAction({ type: u.isAdmin ? "remove-admin" : "make-admin", user: u })}
                         >
-                          {u.isAdmin ? "Yöneticilikten çıkar" : "Yönetici yap"}
+                          {u.isAdmin ? "Yöneticilikten çıkar" : "Platform yöneticisi yap"}
                         </Button>
                       )}
                       {u.status === "active" && (
@@ -404,7 +424,9 @@ function UsersTable({
                             Daveti geri al
                           </Button>
                         ) : (
-                          <span className="small muted">Davet süresi dolmuş; yeniden davet edin</span>
+                          <Button size="sm" onClick={() => onReinvite(u)}>
+                            Yeniden davet et
+                          </Button>
                         ))}
                     </div>
                   )}
@@ -421,13 +443,15 @@ function UsersTable({
 function InviteForm({
   orgs,
   onInvited,
+  initial,
 }: {
   orgs: { id: string; name: string }[];
   onInvited: (title: string, url: string, note: string) => void;
+  initial?: { email: string; displayName: string; isAdmin: boolean };
 }) {
-  const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [displayName, setDisplayName] = useState(initial?.displayName ?? "");
+  const [isAdmin, setIsAdmin] = useState(initial?.isAdmin ?? false);
   const [orgId, setOrgId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -495,6 +519,7 @@ function InviteForm({
               />
             )}
           </Field>
+{orgs.length > 0 && (
           <Field label="Organizasyon" hint="Seçmezseniz kullanıcıya kişisel bir organizasyon açılır.">
             {(p) => (
               <select {...p} className="select" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
@@ -507,13 +532,14 @@ function InviteForm({
               </select>
             )}
           </Field>
+          )}
         </div>
         <label className="check">
           <input type="checkbox" checked={isAdmin} onChange={(e) => setIsAdmin(e.target.checked)} />
           <span>
             Platform yöneticisi olarak davet et
             <span className="field-hint" style={{ display: "block" }}>
-              Yöneticiler tüm kullanıcıları yönetebilir.
+              Platform yöneticileri tüm kullanıcıları yönetebilir.
             </span>
           </span>
         </label>

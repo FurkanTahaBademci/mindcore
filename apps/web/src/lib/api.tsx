@@ -34,6 +34,8 @@ export interface Me {
   user: User;
   orgs: Org[];
   teams: TeamMembership[];
+  /** Arka uç eklediğinde: kullanıcıya ait kayıt sayısı. */
+  stats?: { memoryCount?: number };
 }
 
 export type Scope = "personal" | "team" | "org";
@@ -59,6 +61,8 @@ export interface Memory {
   tokenCount: number;
   occurredAt: string;
   createdAt: string;
+  /** Arka uç eklediğinde: kaydın sahibinin görünen adı. */
+  ownerName?: string | null;
 }
 
 export interface SearchHit {
@@ -127,9 +131,17 @@ export interface AdminStats {
   projects: number;
   memories: number;
   apiKeys: number;
+  /** Arka uç eklediğinde: etkin uygulama bağlantısı sayısı. */
+  oauthGrants?: number;
 }
 
-export type AdminUser = User & { apiKeyCount: number; memoryCount: number };
+export type AdminUser = User & { apiKeyCount: number; memoryCount: number; oauthGrantCount?: number };
+
+export interface MemoryPage {
+  items: Memory[];
+  /** Arka uç sayfalamayı desteklediğinde dolu gelir; yoksa "Daha fazla yükle" gösterilmez. */
+  nextCursor: string | null;
+}
 
 export interface PendingInvitation {
   id: string;
@@ -189,7 +201,7 @@ const FALLBACK_MESSAGES: Record<number, string> = {
   429: "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
 };
 
-async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (method !== "GET") headers["x-requested-with"] = "mindcore-web";
   // Gövdesiz isteklerde content-type gönderilmez (API boş JSON gövdesini reddeder).
@@ -271,6 +283,14 @@ export const api = {
   // Hafıza
   recentMemories: (params: { orgId?: string; projectId?: string; limit?: number }) =>
     request<Memory[]>("GET", `/v1/memories${query(params)}`),
+  /** Son kayıtlar; hem eski (dizi) hem sayfalı (`{ items, nextCursor }`) yanıtı kabul eder. */
+  async memoriesPage(params: { orgId?: string; projectId?: string; limit?: number; kinds?: string; cursor?: string }) {
+    const r = await request<Memory[] | { items: Memory[]; nextCursor?: string | null }>(
+      "GET",
+      `/v1/memories${query(params)}`,
+    );
+    return Array.isArray(r) ? { items: r, nextCursor: null } : { items: r.items, nextCursor: r.nextCursor ?? null };
+  },
   memory: (id: string) => request<Memory>("GET", `/v1/memories/${enc(id)}`),
   deleteMemory: (id: string) => request<void>("DELETE", `/v1/memories/${enc(id)}`),
   searchMemories: (body: {

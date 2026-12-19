@@ -37,7 +37,9 @@
   --accent-hover: #2237ad;
   --accent-soft: #e5e9fc;
   --accent-ink: #ffffff;
-  --signal: #9a6700;
+  --signal: #8a5c00;
+  /* Form denetimi kenarı: zemine karşı >= 3:1 (WCAG 1.4.11). */
+  --field-line: #7d879a;
   --signal-soft: #fbefd2;
   --danger: #b4291f;
   --danger-soft: #fbe6e3;
@@ -69,6 +71,7 @@
   --accent-soft: #1f2747;
   --accent-ink: #0e1218;
   --signal: #f0bd55;
+  --field-line: #66728a;
   --signal-soft: #33280f;
   --danger: #ff8a7e;
   --danger-soft: #3a1a18;
@@ -305,7 +308,7 @@ pre,
   min-height: 40px;
   padding: 8px 12px;
   border-radius: var(--r-md);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-line);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -1064,6 +1067,9 @@ pre,
   text-decoration: none;
   align-items: baseline;
 }
+a.mem:focus-visible {
+  outline-offset: -2px;
+}
 a.mem:hover {
   background: var(--surface-2);
   color: inherit;
@@ -1148,8 +1154,10 @@ a.mem:hover {
 }
 .segmented button[aria-pressed="true"] {
   background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 1px 2px rgb(0 0 0 / 0.12);
 }
 .chips {
   display: flex;
@@ -1775,4 +1783,422 @@ a.mem:hover {
   text-decoration: underline;
   text-underline-offset: 0.18em;
   cursor: pointer;
+}
+
+/* Otomatik kaydetme parçaları: uzun kanca JSON'u sayfayı uzatmasın; seçim düğmesi içeriği kadar. */
+.stack > .segmented {
+  justify-self: start;
+}
+.code pre {
+  max-height: 28rem;
+}
+
+/* ---------- Telefon ve tablet uyumu ----------
+ * Bu blok en sonda durur ki yukarıdaki bileşen kurallarını daraltılmış ekranlarda ezsin.
+ */
+
+/* Izgara taşmasını önle: tek sütunlu ızgaraların öğeleri (tablo kabı, kod bloğu, uzun e-posta)
+   içeriklerinin en küçük genişliğine göre sütunu genişletip sayfayı yatay kaydırmasın. */
+.page,
+.section,
+.stack,
+.form,
+.field,
+.auth-card,
+.wizard-panel,
+.dialog-body,
+.tool,
+.consent {
+  grid-template-columns: minmax(0, 1fr);
+}
+.page > *,
+.section > *,
+.stack > * {
+  min-width: 0;
+}
+.field > span,
+.facts dd,
+p code,
+li code,
+.alert code {
+  overflow-wrap: anywhere;
+}
+
+/* Kenar çubuğu kısa ekranlarda kendi içinde kaysın. */
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-left: max(12px, env(safe-area-inset-left));
+}
+.sidebar-close {
+  display: none;
+}
+
+/* Tablo kabı: yatay kayıyorsa kenarda gölge belirir (yalnızca CSS, kaydırınca kaybolur). */
+.table-wrap {
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.16), transparent) left / 10px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.16), transparent) right / 10px 100% no-repeat scroll,
+    var(--surface);
+  overscroll-behavior-x: contain;
+  /* .sr-only başlıklar (mutlak konumlu) kabın dışına taşıp sayfayı genişletmesin. */
+  position: relative;
+}
+/* İlk sütun (ad, e-posta) ezilip harf harf kırılmasın; tablo dar kapta kendi içinde kaysın. */
+.table td:first-child {
+  min-width: 12rem;
+}
+
+.dialog {
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dialog-actions {
+  flex-wrap: wrap;
+}
+
+.toast-region {
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: calc(100vw - 32px);
+}
+
+/* Herkese açık sayfa: alt bilgi içeriği üst bilgiyle aynı hizada. */
+.public-foot {
+  padding-inline: 0;
+}
+.public-foot > div {
+  padding-inline: max(clamp(16px, 4vw, 40px), env(safe-area-inset-left)) max(clamp(16px, 4vw, 40px), env(safe-area-inset-right));
+}
+.public-head {
+  padding-inline: max(clamp(16px, 4vw, 40px), env(safe-area-inset-left)) max(clamp(16px, 4vw, 40px), env(safe-area-inset-right));
+  padding-top: max(18px, env(safe-area-inset-top));
+}
+.public-foot {
+  padding-bottom: max(22px, env(safe-area-inset-bottom));
+}
+.landing {
+  padding-inline: max(clamp(16px, 4vw, 40px), env(safe-area-inset-left)) max(clamp(16px, 4vw, 40px), env(safe-area-inset-right));
+}
+.main {
+  padding-inline: max(clamp(16px, 4vw, 48px), env(safe-area-inset-left)) max(clamp(16px, 4vw, 48px), env(safe-area-inset-right));
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+
+/* Dokunmatik ekran ya da dar pencere: 44px dokunma hedefi, iOS yakınlaştırmasın diye 16px giriş yazısı. */
+@media (pointer: coarse), (max-width: 860px) {
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .btn,
+  .btn-sm {
+    min-height: 44px;
+  }
+  .btn-sm {
+    padding: 0 12px;
+  }
+  .btn-icon {
+    width: 44px;
+  }
+  .nav a,
+  .menu-item,
+  .quick a {
+    min-height: 44px;
+  }
+  .user-btn {
+    min-height: 48px;
+  }
+  .segmented button {
+    min-height: 40px;
+    padding-inline: 14px;
+  }
+  .chip {
+    height: 40px;
+    padding: 0 12px;
+  }
+  .chips {
+    gap: 8px;
+  }
+  .tabs button {
+    min-height: 44px;
+  }
+  .check {
+    min-height: 44px;
+    align-items: center;
+  }
+  .check input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+  }
+  .linkish {
+    min-height: 44px;
+  }
+  .brand,
+  .section-head > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 860px) {
+  .sidebar {
+    padding-top: max(18px, env(safe-area-inset-top));
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .sidebar-close {
+    display: inline-flex;
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    right: 10px;
+  }
+  .sidebar .brand {
+    padding-right: 56px;
+  }
+  /* Menü açıkken arkadaki sayfa kaymasın. */
+  body:has(.shell[data-nav="open"]) {
+    overflow: hidden;
+  }
+  .scrim {
+    touch-action: none;
+  }
+  .topbar {
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+}
+
+@media (max-width: 640px) {
+  .main {
+    padding-top: 16px;
+  }
+  .page {
+    gap: 22px;
+  }
+  .page-head h1 {
+    font-size: var(--step-2);
+  }
+  .page-head > .row {
+    width: 100%;
+  }
+  .card-pad,
+  .auth-panel {
+    padding: 16px;
+  }
+  .section-head {
+    flex-wrap: wrap;
+  }
+  .filters-row .select {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+  .filters-row > * {
+    min-width: 0;
+  }
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .detail-body {
+    padding: 16px;
+  }
+  .wizard-panel {
+    padding: 16px;
+  }
+  .wizard-nav {
+    flex-wrap: wrap;
+  }
+  .wizard-nav .btn {
+    flex: 1 1 auto;
+  }
+  .dialog-actions .btn {
+    flex: 1 1 auto;
+  }
+  .secret,
+  .mcp-url {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+  .secret code,
+  .mcp-url code {
+    flex-basis: 100%;
+  }
+  .secret .btn,
+  .mcp-url .btn {
+    margin-left: auto;
+  }
+  .code-head {
+    padding-left: 12px;
+  }
+  .code-head > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stat {
+    padding: 14px 16px;
+  }
+  .stat-value {
+    font-size: var(--step-2);
+  }
+  .scopes dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 0;
+  }
+  .scopes dd + dt {
+    margin-top: 10px;
+  }
+  .consent-row {
+    padding: 14px 16px;
+  }
+
+  /* Tablolar telefonda kart yığını olur: her satır bir kart, sütun adı data-label'dan. */
+  .table-wrap {
+    overflow-x: visible;
+    background: var(--surface);
+  }
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .table tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .table td {
+    padding: 3px 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .table td[data-label] {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    text-align: right;
+  }
+  .table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: var(--step--1);
+    font-weight: 550;
+    color: var(--muted);
+    text-align: left;
+  }
+  .table td[data-label] > * {
+    min-width: 0;
+  }
+  .table .num {
+    text-align: right;
+  }
+  .table td.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+    padding-top: 10px;
+    text-align: left;
+    white-space: normal;
+  }
+  .table td.actions:empty {
+    display: none;
+  }
+  .table td.actions .row {
+    flex-wrap: wrap !important;
+    justify-content: flex-start !important;
+  }
+  .table td.actions .btn-ghost {
+    --btn-line: var(--line-strong);
+  }
+  /* Satırın altında açılan ayrıntı (colspan): kartın kenarlarına kadar uzansın. */
+  .table tr:has(> td[colspan]) {
+    padding: 0;
+  }
+  .table td[colspan] {
+    padding: 14px;
+  }
+  .tool {
+    padding: 14px;
+  }
+  .wizard-panel .tools-list {
+    margin-inline: -4px;
+  }
+
+  .hero {
+    padding-top: 24px;
+  }
+  .hero h1 {
+    font-size: clamp(2rem, 9vw, 2.5rem);
+  }
+  .hero-lede {
+    font-size: var(--step-0);
+  }
+  .hero-cta .btn {
+    width: 100%;
+  }
+  .public-foot > div {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 340px) {
+  .stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    margin: 0 0 -1px;
+  }
+  .assembly-rows li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .assembly-head,
+  .assembly-foot {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner {
+    animation: spin 1.6s linear infinite !important;
+  }
+}
+
+/* Mobil menü açıkken "İçeriğe geç" bağlantısı (inert içeriğe gider) odak sırasından çıksın. */
+.shell[data-nav="open"] .skip-link {
+  display: none;
 }
