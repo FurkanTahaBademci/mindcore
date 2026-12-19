@@ -46,6 +46,8 @@ export const STATUS_LABELS: Record<UserStatus, string> = {
   invited: "Davet edildi",
   active: "Etkin",
   suspended: "Askıda",
+  pending: "Onay bekliyor",
+  rejected: "Reddedildi",
 };
 
 export const PLATFORM_LABELS: Record<string, string> = {

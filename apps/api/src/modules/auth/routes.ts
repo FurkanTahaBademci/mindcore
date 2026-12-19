@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { AcceptInvitationInput, ChangePasswordInput, LoginInput } from "@mindcore/core";
+import { AcceptInvitationInput, ChangePasswordInput, LoginInput, RegisterInput } from "@mindcore/core";
 import { parse } from "../../lib/validate.ts";
 import { clearedSessionCookie, sessionCookie } from "../../lib/session-cookie.ts";
 import { requireSession } from "../../auth.ts";
@@ -30,6 +30,12 @@ export function authModules(deps: Deps): { publicRoutes: FastifyPluginAsync; pro
       const { user, token } = await svc.login(parse(LoginInput, req.body), clientMeta(req));
       return reply.header("set-cookie", sessionCookie(token, secure)).send({ user });
     });
+
+    app.get("/v1/auth/config", async () => svc.publicConfig());
+
+    app.post("/v1/auth/register", small, async (req, reply) =>
+      reply.status(202).send(await svc.register(parse(RegisterInput, req.body), clientMeta(req))),
+    );
 
     app.get("/v1/auth/invitations/:token", (req) =>
       svc.getInvitation(parse(TokenParam, req.params).token, clientMeta(req)),

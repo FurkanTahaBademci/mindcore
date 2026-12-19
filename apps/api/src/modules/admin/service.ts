@@ -12,6 +12,7 @@ import type { AuthInfo } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
 import { revokeUserAccess } from "../../lib/revoke-access.ts";
 import { inviteUser, issueResetLink } from "../auth/invitations.ts";
+import { createPersonalOrg } from "../identity/service.ts";
 
 const lastAdmin = () => new AppError(409, "last_admin", "Sistemde en az bir etkin yönetici kalmalı");
 
@@ -38,6 +39,10 @@ export function adminService({ db, config }: Deps) {
       if (!target) throw new NotFound("Kullanıcı bulunamadı");
       if (input.status !== undefined && target.status === "invited") {
         throw new BadRequest("Davet bekleyen hesabın durumu değiştirilemez; gerekirse daveti geri alın");
+      }
+      // Başvurular yalnızca onay/ret uçlarıyla sonuçlanır (onayda kişisel çalışma alanı açılır).
+      if (input.status !== undefined && (target.status === "pending" || target.status === "rejected")) {
+        throw new BadRequest("Kayıt başvurusu bu yolla değiştirilemez; Onay bekleyenler bölümünden onaylayın ya da reddedin");
       }
       // Etkin admin sayısını sıfıra düşürecek değişiklik reddedilir.
       const losesAdmin =
@@ -76,6 +81,31 @@ export function adminService({ db, config }: Deps) {
     async revokeInvitation(actor: repo.User, id: string) {
       assertAdmin(actor);
       if (!(await repo.revokeInvitation(db, id))) throw new NotFound("Bekleyen davet bulunamadı");
+    },
+
+    async listRegistrations(actor: repo.User) {
+      assertAdmin(actor);
+      return { registrations: await repo.listPendingRegistrations(db) };
+    },
+
+    /**
+     * Başvuruyu onaylar (pending ya da rejected → active). Kullanıcının kişisel çalışma alanı
+     * onayda açılır (davet kabulüyle aynı kural); kullanıcı hemen giriş yapabilir.
+     */
+    async approveRegistration(actor: repo.User, userId: string) {
+      assertAdmin(actor);
+      const user = await repo.reviewRegistration(db, userId, "approve", actor.id);
+      if (!user) throw new NotFound("Onaylanacak başvuru bulunamadı");
+      if ((await repo.listOrgsForUser(db, user.id)).length === 0) await createPersonalOrg(db, user);
+      return { user };
+    },
+
+    /** Başvuruyu reddeder (pending → rejected). Satır silinmez; kişi yeniden başvurabilir. */
+    async rejectRegistration(actor: repo.User, userId: string) {
+      assertAdmin(actor);
+      const user = await repo.reviewRegistration(db, userId, "reject", actor.id);
+      if (!user) throw new NotFound("Bekleyen başvuru bulunamadı");
+      return { user };
     },
 
     async resetLink(actor: repo.User, userId: string) {

@@ -8,4 +8,5 @@ export * from "./repositories/retrieval-logs.ts";
 export * from "./repositories/embeddings.ts";
 export * from "./repositories/web-sessions.ts";
 export * from "./repositories/invitations.ts";
+export * from "./repositories/registrations.ts";
 export * from "./repositories/oauth.ts";

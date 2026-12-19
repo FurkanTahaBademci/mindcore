@@ -1,5 +1,13 @@
-import { useState, type FormEvent } from "react";
-import { api, errorMessage, type AdminStats, type AdminUser, type PendingInvitation } from "../lib/api.tsx";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  api,
+  errorMessage,
+  type AdminStats,
+  type AdminUser,
+  type PendingInvitation,
+  type Registration,
+} from "../lib/api.tsx";
+import { setPendingCount, useRegistrationMode } from "../lib/registration.tsx";
 import { useMe } from "../lib/auth.tsx";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.tsx";
 import { useAsync, useTitle, type Async } from "../lib/hooks.tsx";
@@ -19,7 +27,11 @@ import {
 
 type Action =
   | { type: "suspend" | "activate" | "make-admin" | "remove-admin" | "reset"; user: AdminUser }
-  | { type: "revoke-invite"; invitation: PendingInvitation };
+  | { type: "revoke-invite"; invitation: PendingInvitation }
+  | { type: "reject"; registration: RegistrationRef }
+  | { type: "approve-rejected"; registration: RegistrationRef };
+
+type RegistrationRef = Pick<Registration, "id" | "email" | "displayName">;
 
 export function Admin() {
   useTitle("Yönetim");
@@ -28,6 +40,15 @@ export function Admin() {
   const stats = useAsync<AdminStats>(() => api.adminStats(), []);
   const users = useAsync<AdminUser[]>(async () => (await api.adminUsers()).users, []);
   const invites = useAsync<PendingInvitation[]>(async () => (await api.adminInvitations()).invitations, []);
+  const regs = useAsync<Registration[]>(async () => (await api.adminRegistrations()).registrations, []);
+  const registrationMode = useRegistrationMode();
+  const [approving, setApproving] = useState<string | null>(null);
+  const [regError, setRegError] = useState<string | null>(null);
+
+  // Menüdeki "onay bekleyen" rozeti bu listeyle aynı kalsın.
+  useEffect(() => {
+    if (regs.state.status === "ready") setPendingCount(regs.state.data.length);
+  }, [regs.state]);
 
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,6 +62,22 @@ export function Admin() {
     void stats.reload();
     void users.reload();
     void invites.reload();
+    void regs.reload();
+  }
+
+  async function approve(r: Registration) {
+    setApproving(r.id);
+    setRegError(null);
+    try {
+      await api.adminApproveRegistration(r.id);
+      toast(`${r.displayName || r.email} onaylandı; artık giriş yapabilir`);
+      refreshAll();
+    } catch (err) {
+      setRegError(errorMessage(err));
+      void regs.reload();
+    } finally {
+      setApproving(null);
+    }
   }
 
   async function run() {
@@ -48,7 +85,13 @@ export function Admin() {
     setBusy(true);
     setError(null);
     try {
-      if (action.type === "revoke-invite") {
+      if (action.type === "reject") {
+        await api.adminRejectRegistration(action.registration.id);
+        toast("Başvuru reddedildi");
+      } else if (action.type === "approve-rejected") {
+        await api.adminApproveRegistration(action.registration.id);
+        toast(`${action.registration.displayName || action.registration.email} onaylandı; artık giriş yapabilir`);
+      } else if (action.type === "revoke-invite") {
         await api.adminRevokeInvitation(action.invitation.id);
         toast(action.invitation.kind === "reset" ? "Sıfırlama bağlantısı geri alındı" : "Davet geri alındı");
       } else if (action.type === "reset") {
@@ -90,7 +133,20 @@ export function Admin() {
 
   return (
     <div className="page">
-      <PageHead title="Yönetim" lede="Kullanıcıları, davetleri ve sistemin genel durumunu buradan yönetin." />
+      <PageHead title="Yönetim" lede="Kullanıcıları, başvuruları, davetleri ve sistemin genel durumunu buradan yönetin." />
+
+      <PendingRegistrations
+        state={regs.state}
+        mode={registrationMode}
+        approving={approving}
+        error={regError}
+        onRetry={regs.reload}
+        onApprove={approve}
+        onReject={(r) => {
+          setError(null);
+          setAction({ type: "reject", registration: r });
+        }}
+      />
 
       <StatsPanel state={stats.state} onRetry={stats.reload} />
 
@@ -231,6 +287,22 @@ export function Admin() {
 }
 
 function describe(a: Action): { title: string; body: string; confirm: string; tone: "danger" | "primary" } {
+  if (a.type === "reject") {
+    return {
+      title: `${a.registration.displayName || a.registration.email} başvurusu reddedilsin mi?`,
+      body: "Kişi giriş yapamaz; girişte başvurusunun onaylanmadığını görür. Kayıt silinmez: aynı e-postayla yeniden başvurabilir ya da sonradan Kullanıcılar listesinden onaylayabilirsiniz.",
+      confirm: "Reddet",
+      tone: "danger",
+    };
+  }
+  if (a.type === "approve-rejected") {
+    return {
+      title: `${a.registration.displayName || a.registration.email} onaylansın mı?`,
+      body: "Daha önce reddedilen bu hesap etkinleşir ve başvururken belirlediği şifreyle hemen giriş yapabilir. Kişisel bir organizasyon açılır.",
+      confirm: "Onayla",
+      tone: "primary",
+    };
+  }
   if (a.type === "revoke-invite") {
     return {
       title: `${a.invitation.email} için bağlantı geri alınsın mı?`,
@@ -303,7 +375,10 @@ function StatsPanel({ state, onRetry }: { state: Async<AdminStats>; onRetry: () 
       {cell(
         "Kullanıcılar",
         s?.users.total,
-        s ? `${s.users.active} aktif, ${s.users.invited} davetli, ${s.users.suspended} askıda` : undefined,
+        s
+          ? `${s.users.active} aktif, ${s.users.invited} davetli, ${s.users.suspended} askıda` +
+              (s.users.pending ? `, ${s.users.pending} onay bekliyor` : "")
+          : undefined,
       )}
       {cell("Platform yöneticileri", s?.users.admins)}
       {cell("Organizasyonlar", s?.orgs)}
@@ -311,6 +386,108 @@ function StatsPanel({ state, onRetry }: { state: Async<AdminStats>; onRetry: () 
       {cell("Kayıtlar", s?.memories)}
       {cell("Bağlı uygulamalar", s?.oauthGrants)}
     </div>
+  );
+}
+
+function PendingRegistrations({
+  state,
+  mode,
+  approving,
+  error,
+  onRetry,
+  onApprove,
+  onReject,
+}: {
+  state: Async<Registration[]>;
+  mode: "approval" | "invite" | null;
+  approving: string | null;
+  error: string | null;
+  onRetry: () => void;
+  onApprove: (r: Registration) => void;
+  onReject: (r: Registration) => void;
+}) {
+  const list = state.data ?? [];
+  // Davet modunda ve bekleyen yoksa bölüm hiç gösterilmez.
+  if (mode !== "approval" && list.length === 0 && state.status !== "error") return null;
+  return (
+    <section className="section" aria-labelledby="registrations">
+      <div className="section-head">
+        <h2 id="registrations">
+          Onay bekleyenler{" "}
+          {list.length > 0 && (
+            <span className="badge badge-pending" aria-label={`${list.length} başvuru`}>
+              {formatNumber(list.length)}
+            </span>
+          )}
+        </h2>
+      </div>
+      {error && <Alert tone="error">{error}</Alert>}
+      {state.status === "error" ? (
+        <ErrorState message={state.error} onRetry={onRetry} />
+      ) : !state.data ? (
+        <div className="card">
+          <Loading rows={2} />
+        </div>
+      ) : list.length === 0 ? (
+        <div className="card">
+          <Empty title="Onay bekleyen başvuru yok">
+            Kayıt sayfasından gelen başvurular burada görünür. Onayladığınız kişi başvururken belirlediği şifreyle hemen
+            giriş yapabilir.
+          </Empty>
+        </div>
+      ) : (
+        <ul className="reg-list">
+          {list.map((r) => (
+            <li key={r.id} className="card card-pad reg-item">
+              <div>
+                <div className="reg-who">{r.displayName}</div>
+                <div className="small muted reg-meta">
+                  {r.email} · <span title={formatDateTime(r.appliedAt)}>{formatRelative(r.appliedAt)} başvurdu</span>
+                  {r.applicationCount > 1 && <> · {r.applicationCount}. başvurusu (önceden reddedildi)</>}
+                </div>
+              </div>
+              <div className="reg-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="check"
+                  loading={approving === r.id}
+                  disabled={approving !== null && approving !== r.id}
+                  onClick={() => onApprove(r)}
+                  aria-label={`${r.displayName} (${r.email}) başvurusunu onayla`}
+                >
+                  Onayla
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={approving === r.id}
+                  onClick={() => onReject(r)}
+                  aria-label={`${r.displayName} (${r.email}) başvurusunu reddet`}
+                >
+                  Reddet
+                </Button>
+              </div>
+              {r.note ? (
+                <p className="reg-note small">
+                  <span className="sr-only">Başvuru notu: </span>
+                  {r.note}
+                </p>
+              ) : (
+                <p className="small muted" style={{ gridColumn: "1 / -1", margin: 0 }}>
+                  Not bırakmadı.
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.length > 0 && (
+        <p className="small muted">
+          E-posta adresleri doğrulanmaz; onaylamadan önce kişinin gerçekten o adresin sahibi olduğundan emin olun.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -395,7 +572,7 @@ function UsersTable({
                           Yöneticiler için sunucuda <code>mindcore-admin invite-link</code>
                         </span>
                       )}
-                      {u.status !== "invited" && (
+                      {(u.status === "active" || u.status === "suspended") && (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -412,6 +589,19 @@ function UsersTable({
                       {u.status === "suspended" && (
                         <Button size="sm" variant="primary" onClick={() => onAction({ type: "activate", user: u })}>
                           Etkinleştir
+                        </Button>
+                      )}
+                      {u.status === "pending" && (
+                        <a className="small" href="#registrations">
+                          Onay bekleyenlerde
+                        </a>
+                      )}
+                      {u.status === "rejected" && (
+                        <Button
+                          size="sm"
+                          onClick={() => onAction({ type: "approve-rejected", registration: u })}
+                        >
+                          Onayla
                         </Button>
                       )}
                       {u.status === "invited" &&

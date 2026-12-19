@@ -19,7 +19,7 @@ Panel API ile **aynı alan adında** çalışır (`https://<alan>/` → SPA, `/v
 - **Hesap ve yetki yönetimi yalnızca web oturumuyla** yapılır: `/v1/admin/*`, `POST /v1/auth/password`,
   `POST /v1/api-keys` ve `DELETE /v1/api-keys/:id` Bearer (API anahtarı ya da OAuth belirteci) ile çağrılırsa
   `403 session_required` döner. Bearer ile diğer her şey (hafıza, bağlam, projeler, `GET /v1/me`, `GET /v1/api-keys`, MCP) çalışır.
-- `invited` durumundaki kullanıcı giriş yapamaz (şifresi yoktur).
+- `invited` durumundaki kullanıcı giriş yapamaz (şifresi yoktur). `pending` / `rejected` kullanıcı da giriş yapamaz (bkz. "Kayıt ve onay").
 
 ## Hesap durumları
 
@@ -28,6 +28,8 @@ Panel API ile **aynı alan adında** çalışır (`https://<alan>/` → SPA, `/v
 | `invited` | Admin davet etti, kullanıcı daveti henüz kabul etmedi (şifre yok) |
 | `active` | Normal kullanım |
 | `suspended` | Admin askıya aldı; hiçbir yoldan erişemez, verisi silinmez |
+| `pending` | Kendisi kayıt oldu, yönetici onayı bekliyor (şifresi var, giriş yapamaz) |
+| `rejected` | Başvurusu reddedildi; satır silinmez, aynı e-postayla yeniden başvurabilir |
 
 Ayrıca platform yöneticisi bayrağı: `isAdmin: boolean` (org rollerinden bağımsız, tüm sistemi yönetir).
 
@@ -44,7 +46,9 @@ Ayrıca platform yöneticisi bayrağı: `isAdmin: boolean` (org rollerinden bağ
 
 | Metot | Yol | Gövde | Yanıt |
 |---|---|---|---|
-| POST | `/v1/auth/login` (kimliksiz) | `{ email (≤254), password (≤256) }` | `200 { user }` + çerez. Hatalar: `401 invalid_credentials` (e-posta/şifre ayrımı yapılmaz), `403 account_suspended`, `429 rate_limited` |
+| GET | `/v1/auth/config` (kimliksiz) | — | `200 { registrationMode: "approval"\|"invite" }` — panel kayıt ekranını buna göre gösterir/gizler |
+| POST | `/v1/auth/register` (kimliksiz) | `{ email (≤254), displayName (1–120), password, note? (≤500) }` | Her durumda aynı: `202 { status: "pending", message }`. `400` doğrulama, `403 registration_closed` (davet modu), `413`, `429 rate_limited`. Bkz. "Kayıt ve onay" |
+| POST | `/v1/auth/login` (kimliksiz) | `{ email (≤254), password (≤256) }` | `200 { user }` + çerez. Hatalar: `401 invalid_credentials` (e-posta/şifre ayrımı yapılmaz), `403 account_suspended`, `403 pending_approval` / `403 registration_rejected` (yalnızca şifre doğruysa), `429 rate_limited` |
 | POST | `/v1/auth/logout` | — | `204`, çerez silinir, oturum iptal |
 | GET | `/v1/auth/invitations/:token` (kimliksiz) | — | `200 { email, displayName, kind: "invite"\|"reset", expiresAt }`; geçersiz/kullanılmış/süresi dolmuş → `404 invitation_invalid`; `429 rate_limited` |
 | POST | `/v1/auth/invitations/:token/accept` (kimliksiz) | `{ displayName?, password }` | `200 { user }` + çerez. Davet: kullanıcı `active` olur. Sıfırlama: şifre değişir; kullanıcının **tüm web oturumları, tüm API anahtarları ve tüm MCP OAuth izinleri** iptal edilir; `429 rate_limited` |
@@ -63,6 +67,7 @@ Hız sınırları (bellek içi, süreç başına; hepsi şifre özetinden önce 
 | `POST /v1/auth/login` | E-posta başına 15 dakikada 30 başarısız deneme (dağıtık tahmine karşı; başarılı giriş sıfırlamaz) |
 | `POST /v1/auth/password` | IP başına dakikada 10 istek; kullanıcı başına 15 dakikada 10 hatalı mevcut şifre |
 | `GET /v1/auth/invitations/:token`, `POST …/accept` | IP başına dakikada 30 istek (ikisi ortak) |
+| `POST /v1/auth/register` | IP başına saatte 10 istek; e-posta başına saatte 3 istek; onay bekleyen başvuru 500'e ulaşınca yeni kayıt geçici olarak `429` |
 
 IP: `TRUST_PROXY=true` iken yalnızca geri döngüden (127.0.0.1 / ::1, yani aynı makinedeki Caddy) gelen
 `X-Forwarded-For` değerine güvenilir; Caddy bu başlığı gerçek istemci IP'siyle (Cloudflare `CF-Connecting-IP`) ezer.
@@ -75,10 +80,13 @@ vb. sorgu değerleri maskelenir; `authorization` ve `cookie` başlıkları yazı
 
 | Metot | Yol | Gövde | Yanıt |
 |---|---|---|---|
-| GET | `/v1/admin/stats` | — | `{ users: { total, active, invited, suspended, admins }, orgs, projects, memories, apiKeys }` |
+| GET | `/v1/admin/stats` | — | `{ users: { total, active, invited, suspended, pending, rejected, admins }, orgs, projects, memories, apiKeys }` |
 | GET | `/v1/admin/users` | — | `{ users: [User & { apiKeyCount, memoryCount }] }` |
-| PATCH | `/v1/admin/users/:id` | `{ status?: "active"\|"suspended", isAdmin?: boolean, displayName?: string }` | `{ user }`. Kendini askıya alamaz / kendi admin yetkisini kaldıramaz; son admin korunur (eşzamanlı isteklerde de: kilitli transaction) → `409 last_admin` / `400 self_action`. `status: "suspended"` kullanıcının web oturumlarını ve OAuth izinlerini hemen iptal eder |
+| PATCH | `/v1/admin/users/:id` | `{ status?: "active"\|"suspended", isAdmin?: boolean, displayName?: string }` | `{ user }`. `pending`/`rejected` hesabın durumu burada değişmez (`400`; onay uçlarını kullanın). Kendini askıya alamaz / kendi admin yetkisini kaldıramaz; son admin korunur (eşzamanlı isteklerde de: kilitli transaction) → `409 last_admin` / `400 self_action`. `status: "suspended"` kullanıcının web oturumlarını ve OAuth izinlerini hemen iptal eder |
 | POST | `/v1/admin/invitations` | `{ email (≤254), displayName?, isAdmin?: boolean, orgId?: uuid }` | `201 { invitation: { id, email, kind, expiresAt }, url }`. `orgId` verilirse çağıran admin o org'un `owner`/`admin`'i olmalı (değilse ya da org yoksa `403 forbidden`); kabulde o org'a `member` olarak katılır, `orgId` yoksa kişisel org açılır. Kullanıcı `invited` durumunda hemen oluşturulur. Zaten `active` olan e-posta → `409 conflict` |
+| GET | `/v1/admin/registrations` | — | `{ registrations: [{ id, email, displayName, status: "pending", note, createdAt, appliedAt, applicationCount, reviewedAt }] }` (yalnızca onay bekleyenler, en eski başvuru önce) |
+| POST | `/v1/admin/registrations/:id/approve` | — | `200 { user }` (`pending` ya da `rejected` → `active`). Kişisel çalışma alanı onayda açılır; kullanıcı hemen giriş yapabilir. Uygun başvuru yoksa `404` |
+| POST | `/v1/admin/registrations/:id/reject` | — | `200 { user }` (`pending` → `rejected`). Bekleyen başvuru yoksa `404` |
 | GET | `/v1/admin/invitations` | — | `{ invitations: [{ id, email, kind, createdAt, expiresAt, invitedBy: { id, displayName } }] }` (yalnızca bekleyenler) |
 | DELETE | `/v1/admin/invitations/:id` | — | `204` (geri al) |
 | POST | `/v1/admin/users/:id/reset-link` | — | `201 { url, expiresAt }` (şifre sıfırlama bağlantısı, 24 saat). Hedef **başka bir admin** ise `403 forbidden` — admin sıfırlaması yalnızca sunucuda `mindcore-admin invite-link` ile yapılır |
@@ -86,6 +94,22 @@ vb. sorgu değerleri maskelenir; `authorization` ve `cookie` başlıkları yazı
 Davet bağlantısı: `${PUBLIC_URL}/invite/<token>` (sıfırlama da aynı sayfayı kullanır, `kind` ile ayrılır).
 Davet ömrü 7 gün, sıfırlama 24 saat; tek kullanımlık; belirtecin yalnızca SHA-256 özeti saklanır.
 E-posta gönderimi yok: admin bağlantıyı panelden kopyalayıp iletir.
+
+## Kayıt ve onay (`REGISTRATION_MODE`)
+
+- `approval` (varsayılan): herkes panelin `/register` sayfasından başvurabilir. Hesap `pending` durumunda açılır;
+  yönetici panelde **Onay bekleyenler** bölümünden onaylayınca `active` olur ve kullanıcı aynı şifreyle hemen giriş yapar.
+  `invite`: `POST /v1/auth/register` `403 registration_closed` döner, panel kayıt bağlantılarını gizler; hesaplar yalnızca davetle açılır.
+- **E-posta keşfine karşı:** kayıt yanıtı her durumda aynıdır (`202`), scrypt her durumda çalışır. E-posta zaten
+  `active`/`suspended`/`invited`/`pending` bir hesaba aitse hiçbir şey değişmez (bekleyen başvurunun şifresi de değişmez).
+  Durum (`pending_approval`, `registration_rejected`) yalnızca **doğru şifreyle** girişte açıklanır; yanlış şifre her zaman `401 invalid_credentials`.
+- **Ret:** satır silinmez, `rejected` olarak kalır (yönetici aynı e-postanın tekrar tekrar başvurduğunu `applicationCount` ile görür).
+  Kişi aynı e-postayla yeniden başvurabilir: durum `pending` olur, şifre/ad/not yenilenir, `applicationCount` artar.
+  Yönetici reddettiği hesabı sonradan doğrudan da onaylayabilir.
+- **Kişisel çalışma alanı** (org) başvuruda değil onayda açılır (spam başvurular boş org bırakmasın); davet kabulüyle aynı kural.
+- **E-posta doğrulanmaz** (SMTP yok): biri başkasının e-postasıyla başvurabilir. Yönetici onaydan önce kimliği kendisi teyit etmelidir.
+  Aynı nedenle, birisi e-postanızla önceden başvurmuşsa sizin başvurunuz o kaydı değiştirmez; yöneticiye başvurun.
+- Kayıt gövdesi de 16 KiB ile sınırlıdır; şifre kuralı davet kabulüyle aynıdır (en az 10 karakter).
 
 ## Mevcut uçlarda değişiklik
 
@@ -97,7 +121,8 @@ E-posta gönderimi yok: admin bağlantıyı panelden kopyalayıp iletir.
 
 Mevcut biçim korunur: `{ "error": "<kod>", "message": "<Türkçe açıklama>" }`.
 Kimlikle ilgili kodlar: `unauthorized`, `invalid_credentials`, `csrf`, `account_suspended`, `session_required`,
-`forbidden`, `rate_limited`, `invitation_invalid`, `last_admin`, `self_action`.
+`forbidden`, `rate_limited`, `invitation_invalid`, `last_admin`, `self_action`, `pending_approval`,
+`registration_rejected`, `registration_closed`.
 
 ## Yönetim CLI eklemeleri
 
@@ -113,4 +138,5 @@ mindcore-admin invite-link --email a@b.com [--admin] # davet/sıfırlama bağlan
 | `PUBLIC_URL` | `http://localhost:5173` | Davet bağlantılarının kökü |
 | `SESSION_COOKIE_SECURE` | `true` | `true`: çerez adı `__Host-mc_session` + Secure. Yerel http geliştirmede `false` (ad `mc_session`) |
 | `TRUST_PROXY` | `false` | Caddy aynı makinede arkasındaysa `true`: yalnızca 127.0.0.1/::1'den gelen `X-Forwarded-For`'a güvenilir |
+| `REGISTRATION_MODE` | `approval` | `approval`: kayıt açık, yönetici onayıyla giriş. `invite`: kayıt kapalı, yalnızca davet |
 | `HOST` | `0.0.0.0` | Üretimde `127.0.0.1` (yalnızca Caddy erişsin; `.env`'de ayarlı) |

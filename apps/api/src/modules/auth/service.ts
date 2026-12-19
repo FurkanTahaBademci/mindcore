@@ -5,6 +5,7 @@ import {
   type AcceptInvitationInput,
   type ChangePasswordInput,
   type LoginInput,
+  type RegisterInput,
 } from "@mindcore/core";
 import * as repo from "@mindcore/db";
 import { dummyPasswordHash, hashPassword, verifyPassword } from "../../lib/passwords.ts";
@@ -44,17 +45,34 @@ export const LIMITS = {
   passwordPerIp: { max: 10, windowMs: MINUTE },
   passwordPerUser: { max: 10, windowMs: 15 * MINUTE },
   invitationPerIp: { max: 30, windowMs: MINUTE },
+  registerPerIp: { max: 10, windowMs: 60 * MINUTE },
+  registerPerEmail: { max: 3, windowMs: 60 * MINUTE },
+} as const;
+
+/**
+ * Bu kadar başvuru onay bekliyorsa yeni kayıt geçici olarak kapanır (429): dağıtık bir
+ * kayıt seli veritabanını ve yöneticinin listesini dolduramasın.
+ */
+export const MAX_PENDING_REGISTRATIONS = 500;
+
+/** Kayıt yanıtı her durumda aynıdır (e-postanın kayıtlı olup olmadığı anlaşılmasın). */
+export const REGISTER_RESPONSE = {
+  status: "pending",
+  message: "Başvurunuz alındı. Yönetici onayladığında giriş yapabilirsiniz.",
 } as const;
 
 const limiter = (l: { max: number; windowMs: number }) => new FailureLimiter(l.max, l.windowMs);
 
-export function authService({ db }: Deps) {
+export function authService({ db, config }: Deps) {
+  const registrationMode = config.registrationMode ?? "approval";
   const loginIp = limiter(LIMITS.loginPerIp);
   const loginPair = limiter(LIMITS.loginPerIpEmail);
   const loginEmail = limiter(LIMITS.loginPerEmail);
   const passwordIp = limiter(LIMITS.passwordPerIp);
   const passwordUser = limiter(LIMITS.passwordPerUser);
   const invitationIp = limiter(LIMITS.invitationPerIp);
+  const registerIp = limiter(LIMITS.registerPerIp);
+  const registerEmail = limiter(LIMITS.registerPerEmail);
 
   async function startSession(userId: string, meta: ClientMeta) {
     const { token, hash } = generateToken();
@@ -89,9 +107,46 @@ export function authService({ db }: Deps) {
       // E-posta sayacı sıfırlanmaz: saldırgan, gerçek kullanıcının girişiyle sayacı temizleyemesin.
       loginPair.reset(pairKey);
       if (creds.user.status === "suspended") throw new AccountSuspended();
+      // Başvuru durumu yalnızca doğru şifreyle açıklanır (şifresiz durum keşfi yok).
+      if (creds.user.status === "pending") {
+        throw new AppError(403, "pending_approval", "Hesabınız yönetici onayı bekliyor");
+      }
+      if (creds.user.status === "rejected") {
+        throw new AppError(403, "registration_rejected", "Kayıt başvurunuz onaylanmadı");
+      }
       if (creds.user.status !== "active") throw invalidCredentials();
       const user = await repo.touchUserLogin(db, creds.user.id);
       return { user, token: await startSession(user.id, meta) };
+    },
+
+    /** Panelin kimliksiz okuduğu ayarlar (kayıt ekranı gösterilsin mi). */
+    publicConfig() {
+      return { registrationMode };
+    },
+
+    /**
+     * Kendi kendine kayıt: hesap 'pending' açılır, yönetici onaylayınca giriş yapılabilir.
+     * Yanıt her durumda aynıdır (202 REGISTER_RESPONSE): kayıtlı e-posta ayırt edilemez,
+     * mevcut hesaplara (pending dahil) dokunulmaz; yalnızca reddedilmiş başvuru yenilenir.
+     * scrypt her durumda çalışır: yanıt süresinden de e-postanın varlığı anlaşılmasın.
+     */
+    async register(input: RegisterInput, meta: ClientMeta) {
+      if (registrationMode !== "approval") {
+        throw new AppError(403, "registration_closed", "Kayıt kapalı; hesap yalnızca davetle açılır");
+      }
+      const email = input.email.toLowerCase();
+      if (registerIp.hit(meta.ip) || registerEmail.hit(email)) throw rateLimited();
+      if ((await repo.countPendingRegistrations(db)) >= MAX_PENDING_REGISTRATIONS) {
+        throw rateLimited("Şu anda çok fazla bekleyen başvuru var. Lütfen daha sonra tekrar deneyin.");
+      }
+      const passwordHash = await hashPassword(input.password);
+      await repo.registerPendingUser(db, {
+        email,
+        displayName: input.displayName,
+        passwordHash,
+        note: input.note ? input.note : null,
+      });
+      return REGISTER_RESPONSE;
     },
 
     async logout(auth: AuthInfo) {

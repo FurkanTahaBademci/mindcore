@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth.tsx";
 import { useTheme } from "../lib/theme.tsx";
+import { usePendingCount } from "../lib/registration.tsx";
 import { Button, Icon, Logo, type IconName } from "./ui.tsx";
 
 export function Brand({ to = "/" }: { to?: string }) {
@@ -145,6 +146,7 @@ export function AppShell() {
   const [navOpen, setNavOpen] = useState(false);
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
+  const pending = usePendingCount(!!user?.isAdmin, location.pathname);
 
   // Menü kapandıktan sonra odağın gideceği yer. Menü açıkken içerik `inert` olduğundan odak,
   // kapanış işlendikten sonra (aşağıdaki navOpen etkisinde) taşınır.
@@ -215,6 +217,11 @@ export function AppShell() {
               <NavLink to="/admin">
                 <Icon name="shield" />
                 Yönetim
+                {!!pending && (
+                  <span className="nav-count" aria-label={`${pending} onay bekleyen başvuru`} title="Onay bekleyen başvurular">
+                    {pending > 99 ? "99+" : pending}
+                  </span>
+                )}
               </NavLink>
             </>
           )}

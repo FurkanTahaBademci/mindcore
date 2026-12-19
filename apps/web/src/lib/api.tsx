@@ -3,7 +3,8 @@
  * Sözleşme: docs/WEB-API.md ve docs/ARCHITECTURE.md §5.
  */
 
-export type UserStatus = "invited" | "active" | "suspended";
+/** pending/rejected: kendi kendine kayıt başvurusu (yönetici onayı bekliyor / reddedildi). */
+export type UserStatus = "invited" | "active" | "suspended" | "pending" | "rejected";
 
 export interface User {
   id: string;
@@ -126,7 +127,16 @@ export interface InvitationInfo {
 }
 
 export interface AdminStats {
-  users: { total: number; active: number; invited: number; suspended: number; admins: number };
+  users: {
+    total: number;
+    active: number;
+    invited: number;
+    suspended: number;
+    /** Kayıt onayı bekleyenler. */
+    pending?: number;
+    rejected?: number;
+    admins: number;
+  };
   orgs: number;
   projects: number;
   memories: number;
@@ -150,6 +160,29 @@ export interface PendingInvitation {
   createdAt: string;
   expiresAt: string;
   invitedBy: { id: string; displayName: string } | null;
+}
+
+/** Kayıt modu: approval — /register açık, yönetici onaylar; invite — yalnızca davet. */
+export type RegistrationMode = "approval" | "invite";
+
+export interface RegisterInput {
+  email: string;
+  displayName: string;
+  password: string;
+  note?: string;
+}
+
+/** Onay bekleyen kayıt başvurusu (yönetim paneli). */
+export interface Registration {
+  id: string;
+  email: string;
+  displayName: string;
+  status: "pending" | "rejected";
+  note: string | null;
+  createdAt: string;
+  appliedAt: string;
+  applicationCount: number;
+  reviewedAt: string | null;
 }
 
 export interface OAuthRequest {
@@ -268,6 +301,9 @@ export const api = {
     request<InvitationInfo>("GET", `/v1/auth/invitations/${enc(token)}`, { silent401: true }),
   acceptInvitation: (token: string, body: { displayName?: string; password: string }) =>
     request<{ user: User }>("POST", `/v1/auth/invitations/${enc(token)}/accept`, { body, silent401: true }),
+  authConfig: () => request<{ registrationMode: RegistrationMode }>("GET", "/v1/auth/config", { silent401: true }),
+  register: (body: RegisterInput) =>
+    request<{ status: "pending"; message: string }>("POST", "/v1/auth/register", { body, silent401: true }),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<void>("POST", "/v1/auth/password", { body: { currentPassword, newPassword } }),
 
@@ -324,6 +360,11 @@ export const api = {
     ),
   adminInvitations: () => request<{ invitations: PendingInvitation[] }>("GET", "/v1/admin/invitations"),
   adminRevokeInvitation: (id: string) => request<void>("DELETE", `/v1/admin/invitations/${enc(id)}`),
+  adminRegistrations: () => request<{ registrations: Registration[] }>("GET", "/v1/admin/registrations"),
+  adminApproveRegistration: (id: string) =>
+    request<{ user: User }>("POST", `/v1/admin/registrations/${enc(id)}/approve`),
+  adminRejectRegistration: (id: string) =>
+    request<{ user: User }>("POST", `/v1/admin/registrations/${enc(id)}/reject`),
   adminResetLink: (id: string) =>
     request<{ url: string; expiresAt: string }>("POST", `/v1/admin/users/${enc(id)}/reset-link`),
 };

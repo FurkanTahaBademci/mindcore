@@ -144,6 +144,16 @@ export const AcceptInvitationInput = z.object({
 });
 export type AcceptInvitationInput = z.infer<typeof AcceptInvitationInput>;
 
+/** Kendi kendine kayıt (yönetici onaylı); şifre kuralı davet kabulüyle aynı. */
+export const RegisterInput = z.object({
+  email: Email,
+  displayName: z.string().trim().min(1, "Ad gerekli").max(120),
+  password: Password,
+  /** "MINDCORE'u ne için kullanacaksınız?" — yönetici onay ekranında görür. */
+  note: z.string().trim().max(500, "Not en fazla 500 karakter olabilir").optional(),
+});
+export type RegisterInput = z.infer<typeof RegisterInput>;
+
 export const ChangePasswordInput = z.object({
   currentPassword: z.string().min(1).max(256),
   newPassword: Password,

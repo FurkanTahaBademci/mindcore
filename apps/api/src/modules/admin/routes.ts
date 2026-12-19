@@ -24,6 +24,14 @@ export const adminModule =
       reply.status(201).send(await svc.resetLink(req.auth.user, parse(IdParam, req.params).id)),
     );
 
+    app.get("/v1/admin/registrations", (req) => svc.listRegistrations(req.auth.user));
+    app.post("/v1/admin/registrations/:id/approve", (req) =>
+      svc.approveRegistration(req.auth.user, parse(IdParam, req.params).id),
+    );
+    app.post("/v1/admin/registrations/:id/reject", (req) =>
+      svc.rejectRegistration(req.auth.user, parse(IdParam, req.params).id),
+    );
+
     app.post("/v1/admin/invitations", async (req, reply) =>
       reply.status(201).send(await svc.createInvitation(req.auth, parse(CreateInvitationInput, req.body))),
     );

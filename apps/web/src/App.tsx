@@ -5,6 +5,7 @@ import { ThemeProvider } from "./lib/theme.tsx";
 import { AppShell, RequireAuth } from "./components/Layout.tsx";
 import { ToastProvider } from "./components/ui.tsx";
 import { InviteAccept, Landing, Login, NotFound } from "./pages/Public.tsx";
+import { Register } from "./pages/Register.tsx";
 import { Dashboard } from "./pages/Dashboard.tsx";
 import { Memories, MemoryDetail } from "./pages/Memories.tsx";
 import { Projects } from "./pages/Projects.tsx";
@@ -30,6 +31,7 @@ export function App() {
             <Routes>
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
               <Route path="/invite/:token" element={<InviteAccept />} />
               <Route path="/connect/:id" element={<Consent />} />
               <Route

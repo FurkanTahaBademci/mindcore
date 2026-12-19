@@ -7,9 +7,11 @@ import { formatDateTime } from "../lib/format.tsx";
 import { useTitle } from "../lib/hooks.tsx";
 import { Brand, FullscreenLoader, ThemeToggle } from "../components/Layout.tsx";
 import { Alert, Button, Field, KindTag } from "../components/ui.tsx";
+import { useRegistrationMode } from "../lib/registration.tsx";
 import type { MemoryKind } from "../lib/api.tsx";
 
 export function PublicLayout({ children, head }: { children: ReactNode; head?: ReactNode }) {
+  const mode = useRegistrationMode();
   return (
     <div className="public">
       <header className="public-head">
@@ -25,7 +27,7 @@ export function PublicLayout({ children, head }: { children: ReactNode; head?: R
       <footer className="public-foot">
         <div>
           <span>MINDCORE: yapay zekâ araçları için ortak, kullanıcı denetimli hafıza</span>
-          <span>Erişim yalnızca davetle</span>
+          <span>{mode === "approval" ? "Kayıt yönetici onayıyla" : "Erişim yalnızca davetle"}</span>
         </div>
       </footer>
     </div>
@@ -90,10 +92,20 @@ export function Landing() {
   useTitle("");
   const { state } = useAuth();
   const signedIn = state.status === "authenticated";
+  const signup = useRegistrationMode() === "approval";
   const cta = signedIn ? (
     <Link className="btn btn-primary btn-lg" to="/dashboard">
       Panele git
     </Link>
+  ) : signup ? (
+    <>
+      <Link className="btn btn-primary btn-lg" to="/register">
+        Kayıt ol
+      </Link>
+      <Link className="btn btn-lg" to="/login">
+        Giriş yap
+      </Link>
+    </>
   ) : (
     <Link className="btn btn-primary btn-lg" to="/login">
       Giriş yap
@@ -107,9 +119,16 @@ export function Landing() {
             Panel
           </Link>
         ) : (
-          <Link className="btn btn-sm" to="/login">
-            Giriş yap
-          </Link>
+          <>
+            {signup && (
+              <Link className="btn btn-sm btn-ghost" to="/register">
+                Kayıt ol
+              </Link>
+            )}
+            <Link className="btn btn-sm" to="/login">
+              Giriş yap
+            </Link>
+          </>
         )
       }
     >
@@ -124,7 +143,12 @@ export function Landing() {
             </p>
             <div className="hero-cta">
               {cta}
-              {!signedIn && <span className="muted">Hesaplar yöneticinin davetiyle açılır. Davet bağlantınız varsa ondan devam edin.</span>}
+              {!signedIn &&
+                (signup ? (
+                  <span className="muted">Kayıt olun; yönetici başvurunuzu onayladığında giriş yapabilirsiniz.</span>
+                ) : (
+                  <span className="muted">Hesaplar yöneticinin davetiyle açılır. Davet bağlantınız varsa ondan devam edin.</span>
+                ))}
             </div>
           </div>
           <Assembly />
@@ -218,6 +242,7 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const signup = useRegistrationMode() === "approval";
 
   if (state.status === "loading") return <FullscreenLoader />;
   if (state.status === "authenticated") return <Navigate to={from ?? "/dashboard"} replace />;
@@ -244,12 +269,32 @@ export function Login() {
         <div className="auth-card">
           <div>
             <h1>Giriş yap</h1>
-            <p className="lede">Davetle oluşturulan hesabınızın e-posta adresi ve şifresiyle girin.</p>
+            <p className="lede">
+              {signup
+                ? "Hesabınızın e-posta adresi ve şifresiyle girin."
+                : "Davetle oluşturulan hesabınızın e-posta adresi ve şifresiyle girin."}
+            </p>
           </div>
           {suspended ? (
             <Alert tone="warn">
               <strong>Hesabınız askıya alınmış.</strong> Panel ve MCP bağlantıları bu süre boyunca
               kullanılamaz; kayıtlarınız silinmez. Yeniden açılması için yöneticinizle görüşün.
+            </Alert>
+          ) : error?.code === "pending_approval" ? (
+            <Alert tone="info">
+              <strong>Hesabınız yönetici onayı bekliyor.</strong> Başvurunuz alındı; yönetici onayladığında aynı e-posta ve
+              şifreyle giriş yapabilirsiniz. E-posta gönderilmez, onay durumunu yöneticinize sorabilirsiniz.
+            </Alert>
+          ) : error?.code === "registration_rejected" ? (
+            <Alert tone="warn">
+              <strong>Kayıt başvurunuz onaylanmadı.</strong> Bir yanlışlık olduğunu düşünüyorsanız yöneticinizle görüşün
+              {signup ? (
+                <>
+                  {" "}
+                  ya da <Link to="/register">yeniden başvurun</Link>
+                </>
+              ) : null}
+              .
             </Alert>
           ) : error ? (
             <Alert tone="error">{error.message}</Alert>
@@ -288,10 +333,17 @@ export function Login() {
               Giriş yap
             </Button>
           </form>
-          <p className="muted small">
-            Hesabınız yok mu? MINDCORE'a yalnızca davetle katılınır; yöneticinizden davet bağlantısı isteyin. Şifrenizi
-            unuttuysanız yönetici size bir sıfırlama bağlantısı oluşturabilir.
-          </p>
+          {signup ? (
+            <p className="muted small auth-switch">
+              Hesabınız yok mu? <Link to="/register">Kayıt olun</Link>; yönetici onayladığında giriş yapabilirsiniz.
+              Şifrenizi unuttuysanız yönetici size bir sıfırlama bağlantısı oluşturabilir.
+            </p>
+          ) : (
+            <p className="muted small">
+              Hesabınız yok mu? MINDCORE'a yalnızca davetle katılınır; yöneticinizden davet bağlantısı isteyin. Şifrenizi
+              unuttuysanız yönetici size bir sıfırlama bağlantısı oluşturabilir.
+            </p>
+          )}
         </div>
       </div>
     </PublicLayout>

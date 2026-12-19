@@ -23,7 +23,14 @@ export interface Config {
   sessionCookieSecure: boolean;
   /** Ters vekil (Caddy) arkasında X-Forwarded-For'a güvenilir; hız sınırı gerçek IP ile çalışır. */
   trustProxy: boolean;
+  /**
+   * Kayıt modu: "approval" (varsayılan) — herkes kayıt olabilir, yönetici onaylayınca giriş yapar;
+   * "invite" — kayıt ucu kapalı, yalnızca davetle hesap açılır. Belirtilmezse "approval".
+   */
+  registrationMode?: RegistrationMode;
 }
+
+export type RegistrationMode = "approval" | "invite";
 
 const DEFAULT_MODELS = {
   local: "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
@@ -36,6 +43,14 @@ const bool = (v: string | undefined, fallback: boolean) =>
 
 /** PUBLIC_URL'yi okur (CLI de kullanır). */
 export const publicUrlFromEnv = (env = process.env) => (env.PUBLIC_URL || "http://localhost:5173").replace(/\/+$/, "");
+
+/** REGISTRATION_MODE: approval (varsayılan) | invite. */
+export function registrationModeFromEnv(env = process.env): RegistrationMode {
+  const v = (env.REGISTRATION_MODE ?? "").trim().toLowerCase();
+  if (v === "" || v === "approval") return "approval";
+  if (v === "invite") return "invite";
+  throw new Error(`REGISTRATION_MODE geçersiz: ${env.REGISTRATION_MODE} (approval | invite)`);
+}
 
 const num = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 
@@ -65,5 +80,6 @@ export function loadConfig(env = process.env): Config {
     publicUrl: publicUrlFromEnv(env),
     sessionCookieSecure: bool(env.SESSION_COOKIE_SECURE, true),
     trustProxy: bool(env.TRUST_PROXY, false),
+    registrationMode: registrationModeFromEnv(env),
   };
 }

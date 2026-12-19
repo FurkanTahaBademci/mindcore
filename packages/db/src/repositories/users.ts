@@ -1,7 +1,8 @@
 import type { AccessContext, OrgRole, TeamRole } from "@mindcore/core";
 import type { Db } from "../pool.ts";
 
-export type UserStatus = "invited" | "active" | "suspended";
+/** pending/rejected: kendi kendine kayıt (007_self_signup.sql, docs/WEB-API.md). */
+export type UserStatus = "invited" | "active" | "suspended" | "pending" | "rejected";
 
 /** Dışarıya verilen kullanıcı nesnesi. password_hash asla buraya girmez. */
 export interface User {
@@ -151,6 +152,8 @@ export async function platformStats(db: Db) {
        (SELECT count(*)::int FROM users WHERE status = 'active') AS active,
        (SELECT count(*)::int FROM users WHERE status = 'invited') AS invited,
        (SELECT count(*)::int FROM users WHERE status = 'suspended') AS suspended,
+       (SELECT count(*)::int FROM users WHERE status = 'pending') AS pending,
+       (SELECT count(*)::int FROM users WHERE status = 'rejected') AS rejected,
        (SELECT count(*)::int FROM users WHERE is_admin) AS admins,
        (SELECT count(*)::int FROM organizations) AS orgs,
        (SELECT count(*)::int FROM projects) AS projects,
@@ -159,7 +162,15 @@ export async function platformStats(db: Db) {
   );
   const r = rows[0];
   return {
-    users: { total: r.total, active: r.active, invited: r.invited, suspended: r.suspended, admins: r.admins },
+    users: {
+      total: r.total,
+      active: r.active,
+      invited: r.invited,
+      suspended: r.suspended,
+      pending: r.pending,
+      rejected: r.rejected,
+      admins: r.admins,
+    },
     orgs: r.orgs,
     projects: r.projects,
     memories: r.memories,

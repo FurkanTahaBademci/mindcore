@@ -1,0 +1,134 @@
+/* Kayıt ol sayfası, onay bekleyenler bölümü ve menüdeki sayı rozeti. */
+
+/* Şifre gücü ipucu: 3 parçalı çubuk + metin. */
+.pw-meter {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-top: 2px;
+}
+.pw-meter span {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background-color 160ms ease;
+}
+.pw-meter[data-level="1"] span:nth-child(-n + 1) {
+  background: var(--signal, var(--accent));
+}
+.pw-meter[data-level="2"] span:nth-child(-n + 2) {
+  background: var(--accent);
+}
+.pw-meter[data-level="3"] span {
+  background: var(--ok);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pw-meter span {
+    transition: none;
+  }
+}
+
+.signup-form .textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.signup-form .textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.char-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-switch {
+  text-align: center;
+}
+
+/* Başvuru alındı ekranı */
+.signup-done {
+  text-align: left;
+}
+.signup-done ol {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+  color: var(--ink-2);
+}
+
+/* Hesap durumu rozetleri */
+.badge-pending {
+  --dot: block;
+  color: var(--signal, var(--accent));
+  background: var(--signal-soft, var(--accent-soft));
+  border-color: transparent;
+}
+.badge-rejected {
+  color: var(--muted);
+}
+
+/* Menüdeki sayı rozeti (ör. onay bekleyen başvuru) */
+.nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Onay bekleyenler */
+.reg-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.reg-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: start;
+}
+.reg-item .reg-who {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.reg-item .reg-meta {
+  overflow-wrap: anywhere;
+}
+.reg-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line);
+  background: var(--surface-2);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+.reg-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 640px) {
+  .reg-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reg-actions {
+    justify-content: stretch;
+  }
+  .reg-actions > * {
+    flex: 1 1 0;
+  }
+}
