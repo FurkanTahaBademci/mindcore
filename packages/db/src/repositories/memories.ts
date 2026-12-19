@@ -243,3 +243,12 @@ export async function softDeleteMemory(db: Db, ownerUserId: string, id: string):
   );
   return (rowCount ?? 0) > 0;
 }
+
+/** Bağlam başlıklarındaki yazar adları (görünür kayıtların sahipleri için). */
+export async function displayNames(db: Db, userIds: string[]): Promise<Map<string, string>> {
+  if (userIds.length === 0) return new Map();
+  const { rows } = await db.query("SELECT id, display_name FROM users WHERE id = ANY($1::uuid[])", [userIds]);
+  return new Map(
+    rows.filter((r) => r.display_name).map((r): [string, string] => [r.id, r.display_name]),
+  );
+}

@@ -9,6 +9,11 @@ import {
   NotFound,
   packContext,
   redactSecrets,
+  redactDeep,
+  extractSearchTerms,
+  matchTerms,
+  embeddingText,
+  chunkContentOffset,
   type AccessContext,
   type ContextInput,
   type IngestBatchInput,
@@ -65,21 +70,31 @@ export function memoryService(deps: Deps) {
             });
     const [keyword, semantic] = await Promise.all([keywordP, semanticP]);
 
-    const similarity = new Map(semantic.map((h) => [h.id, h.similarity]));
-    const fused = fuseRankings({ keyword: keyword.map((h) => h.id), semantic: semantic.map((h) => h.id) }).slice(
-      0,
-      input.limit,
-    );
+    const vector = new Map(semantic.map((h) => [h.id, h]));
+    const fused = fuseRankings({ keyword: keyword.map((h) => h.id), semantic: semantic.map((h) => h.id) });
     const byId = new Map<string, repo.Memory>(keyword.map((h) => [h.id, h]));
     const missing = fused.filter((f) => !byId.has(f.id)).map((f) => f.id);
     for (const m of await repo.getVisibleMemories(db, ctx, missing)) byId.set(m.id, m);
 
-    const hits = fused.flatMap((f) => {
-      const memory = byId.get(f.id);
-      return memory
-        ? [{ ...memory, score: f.score, matchedBy: f.sources, similarity: similarity.get(f.id) ?? null }]
-        : [];
-    });
+    // Tür ağırlığı sıralamadan önce uygulanır: kısa karar kaydı, aynı konudaki uzun sohbetin önüne geçsin.
+    const hits = fused
+      .flatMap((f) => {
+        const memory = byId.get(f.id);
+        const v = vector.get(f.id);
+        return memory
+          ? [
+              {
+                ...memory,
+                score: f.score * (KIND_WEIGHT[memory.kind] ?? 1),
+                matchedBy: f.sources,
+                similarity: v?.similarity ?? null,
+                chunkIndex: v?.chunkIndex ?? null,
+              },
+            ]
+          : [];
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, input.limit);
     return { hits, mode };
   }
 
@@ -97,17 +112,22 @@ export function memoryService(deps: Deps) {
             projectId: project?.id ?? null,
             platform: input.platform,
             externalId: input.session.externalId,
-            title: input.session.title,
+            title: input.session.title ? redactSecrets(input.session.title).text : undefined,
           })
         : null;
 
       let redactions = 0;
+      /** Saklanan her serbest metin alanı maskelenir (içerik, başlık, dosya yolu, etiketler, metadata). */
+      const clean = <T,>(v: T): T => {
+        const r = redactDeep(v);
+        redactions += r.redactions;
+        return r.value;
+      };
       const rows: repo.NewMemory[] = input.items.map((item) => {
         // Ekip kapsamında teamId verilmemişse projenin ekibi kullanılır.
         const teamId = item.scope === "team" ? (item.teamId ?? project?.teamId ?? undefined) : undefined;
         assertCanWrite(ctx, input.orgId, item.scope, teamId);
-        const clean = redactSecrets(item.content);
-        redactions += clean.redactions;
+        const content = clean(item.content);
         return {
           orgId: input.orgId,
           ownerUserId: ctx.userId,
@@ -118,13 +138,13 @@ export function memoryService(deps: Deps) {
           kind: item.kind,
           sourcePlatform: input.platform,
           sourceRef: item.sourceRef ?? null,
-          title: item.title ? redactSecrets(item.title).text : null,
-          content: clean.text,
-          contentHash: createHash("sha256").update(clean.text).digest("hex"),
-          filePath: item.filePath ?? null,
-          tags: item.tags,
-          metadata: item.metadata,
-          tokenCount: estimateTokens(clean.text),
+          title: item.title ? clean(item.title) : null,
+          content,
+          contentHash: createHash("sha256").update(content).digest("hex"),
+          filePath: item.filePath ? clean(item.filePath) : null,
+          tags: clean(item.tags),
+          metadata: clean(item.metadata),
+          tokenCount: estimateTokens(content),
           occurredAt: item.occurredAt ? new Date(item.occurredAt) : null,
         };
       });
@@ -162,16 +182,48 @@ export function memoryService(deps: Deps) {
       const budget = input.tokenBudget ?? config.defaultTokenBudget;
       const scope = await resolveScope(ctx, input.orgId, input.projectId);
       const { hits, mode } = await hybridSearch(ctx, input);
-      const packed = packContext(hits, budget);
+
+      // Alaka eşiği: konu dışı sorguda bütçeyi dolduran gürültü yerine boş bağlam.
+      const terms = extractSearchTerms(input.query);
+      const needTerms = RULE_TERMS(terms.length);
+      const floor = deps.embedder?.contextMinSimilarity ?? deps.embedder?.minSimilarity ?? 0;
+      const judged = hits.map((h) => {
+        const inContent = matchTerms(h.content, terms);
+        const matched = matchTerms(embeddingText(h), terms).count;
+        const strong =
+          (h.similarity !== null && h.similarity >= floor) || (needTerms > 0 && matched >= needTerms);
+        const focus =
+          h.chunkIndex !== null ? chunkContentOffset(h, h.chunkIndex) : Math.max(0, inContent.first);
+        return { hit: h, strong, focus };
+      });
+      const relevant = judged.filter((j) => j.strong);
+
+      const [visibleProjects, authors] = await Promise.all([
+        relevant.length > 0 ? projects.list(ctx) : Promise.resolve([]),
+        repo.displayNames(db, [...new Set(relevant.map((j) => j.hit.ownerUserId))]),
+      ]);
+      const projectName = new Map(visibleProjects.map((p) => [p.id, p.slug]));
+      const packed = packContext(
+        relevant.map(({ hit, focus }) => ({
+          ...hit,
+          focus,
+          projectName: hit.projectId ? (projectName.get(hit.projectId) ?? null) : null,
+          author: hit.ownerUserId === ctx.userId ? "ben" : (authors.get(hit.ownerUserId) ?? null),
+        })),
+        budget,
+      );
       const projectTokens = await repo.sumVisibleTokens(db, ctx, scope);
       const usage = {
         tokenBudget: budget,
         candidateCount: hits.length,
         candidateTokens: hits.reduce((s, h) => s + h.tokenCount, 0),
+        /** Alaka eşiğini geçemeyen aday sayısı. */
+        filteredCount: hits.length - relevant.length,
         returnedCount: packed.includedIds.length,
         returnedTokens: packed.usedTokens,
         projectTokens,
         droppedCount: packed.droppedCount,
+        duplicateCount: packed.duplicateCount,
       };
       await repo.insertRetrievalLog(db, {
         userId: ctx.userId,
@@ -179,7 +231,7 @@ export function memoryService(deps: Deps) {
         projectId: scope.projectId ?? null,
         channel,
         mode,
-        query: input.query,
+        query: redactSecrets(input.query).text,
         latencyMs: Math.round(performance.now() - started),
         ...usage,
       });
@@ -207,6 +259,19 @@ export function memoryService(deps: Deps) {
   };
 }
 
-type Hit = repo.Memory & { score: number; matchedBy: string[]; similarity: number | null };
+type Hit = repo.Memory & { score: number; matchedBy: string[]; similarity: number | null; chunkIndex: number | null };
+
+/** Birleşik sıralamada tür ağırlığı (RRF skoruyla çarpılır). Damıtılmış bilgi ham mesajdan değerlidir. */
+const KIND_WEIGHT: Record<string, number> = { decision: 1.5, summary: 1.5, note: 1.5 };
+
+/**
+ * get_context alaka kuralı. Kayıt bağlama yalnızca şunlardan biriyle girer:
+ * - anlamsal benzerlik ≥ embedder.contextMinSimilarity (yoksa minSimilarity),
+ * - sorgu terimlerinin en az RULE_TERMS(n) tanesi kayıtta geçiyor (başlık + dosya yolu + içerik).
+ * Hiçbiri geçmezse bağlam boş döner (dolgu gönderilmez). Açık arama (search) bu kuralı uygulamaz.
+ * "En iyi sonuca göre %X" kuralı bilerek yok: RRF skorları sıkışıktır (1. sıra 1/61, 20. sıra 1/80;
+ * hepsi tepenin ≥%76'sı), böyle bir kural tek bir alakalı kayıt varken bütün adayları geri alıyordu.
+ */
+const RULE_TERMS = (n: number) => (n <= 1 ? n : Math.max(2, Math.ceil(n / 2)));
 
 export type MemoryService = ReturnType<typeof memoryService>;

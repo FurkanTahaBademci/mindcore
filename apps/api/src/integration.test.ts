@@ -409,6 +409,99 @@ describe("MCP", () => {
   });
 });
 
+describe("bağlam kalitesi", () => {
+  test("konu dışı sorguda bağlam boş döner", async () => {
+    const res = await call("ayse", "POST", "/v1/context", { query: "Kahve makinesi yine bozuldu" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.context, "");
+    assert.equal(res.body.usage.returnedCount, 0);
+    assert.equal(res.body.usage.filteredCount, res.body.usage.candidateCount);
+  });
+
+  test("aynı içerik aynı projeye ikinci kez yazılmaz (save_memory/batch)", async () => {
+    const item = { kind: "decision", scope: "org", title: "Tekrar", content: "Tekrarlanan karar: kuyruk için pg-boss" };
+    const batch = { orgId: ids.org, projectId: ids.project, platform: "api", items: [item, item] };
+    const first = await call("ali", "POST", "/v1/memories/batch", batch);
+    assert.equal(first.status, 201);
+    assert.equal(first.body.inserted, 1);
+    assert.equal(first.body.skipped, 1);
+    const again = await call("ali", "POST", "/v1/memories/batch", { ...batch, items: [item] });
+    assert.equal(again.body.inserted, 0);
+    // Başka projede (projesiz) aynı içerik serbest
+    const other = await call("ali", "POST", "/v1/memories/batch", { orgId: ids.org, platform: "api", items: [item] });
+    assert.equal(other.body.inserted, 1);
+  });
+
+  test("gizli bilgi dosya yolu, etiket, metadata, oturum başlığı ve sorgu kaydında da maskelenir", async () => {
+    const secret = "ghp_" + "a1B2c3D4e5".repeat(4);
+    const res = await call("ali", "POST", "/v1/memories/batch", {
+      orgId: ids.org,
+      platform: "api",
+      session: { externalId: "sess-secret", title: `oturum ${secret}` },
+      items: [
+        {
+          kind: "note",
+          scope: "personal",
+          content: "maskeleme alanları notu",
+          filePath: `/tmp/${secret}.txt`,
+          tags: [secret],
+          metadata: { env: { GITHUB_TOKEN: secret }, list: [secret] },
+        },
+      ],
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.redactions, 4);
+    const { rows } = await db.query(
+      `SELECT m.file_path, m.tags, m.metadata::text AS metadata, s.title
+         FROM memories m JOIN sessions s ON s.id = m.session_id WHERE m.id = $1`,
+      [res.body.ids[0]],
+    );
+    assert.ok(!JSON.stringify(rows[0]).includes(secret), JSON.stringify(rows[0]));
+
+    await call("ali", "POST", "/v1/context", { query: `maskeleme ${secret}` });
+    const log = await db.query("SELECT query FROM retrieval_logs ORDER BY created_at DESC LIMIT 1");
+    assert.ok(!log.rows[0].query.includes(secret));
+  });
+
+  test("MCP: talimatlar, salt-okunur işaretleri, project parametresi, kullanım JSON'u modele gitmez", async () => {
+    const init = await mcp("ayse", "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    assert.match(init.result.instructions, /get_context/);
+
+    const tools = (await mcp("ayse", "tools/list", {})).result.tools as Array<{
+      name: string;
+      annotations?: { readOnlyHint?: boolean };
+      inputSchema: { properties: Record<string, { enum?: string[] }> };
+    }>;
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    for (const name of ["get_context", "search_memory", "get_memory", "list_projects"]) {
+      assert.equal(byName.get(name)!.annotations?.readOnlyHint, true, name);
+    }
+    assert.deepEqual(byName.get("save_memory")!.inputSchema.properties.kind!.enum, ["decision", "note", "code", "summary"]);
+
+    const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector", project: "MINDCORE" } });
+    assert.equal(ctx.result.content.length, 1);
+    assert.ok(!ctx.result.content[0].text.includes("usage"));
+    assert.ok(ctx.result.content[0].text.startsWith("MINDCORE hafıza alıntıları"), ctx.result.content[0].text);
+
+    const empty = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "Kahve makinesi bozuldu" } });
+    assert.equal(empty.result.content[0].text, "İlgili kayıt bulunamadı.");
+
+    const unknown = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "x", project: "yok-boyle" } });
+    assert.equal(unknown.result.isError, true);
+    assert.match(unknown.result.content[0].text, /mindcore/);
+
+    const badKind = await mcp("ayse", "tools/call", {
+      name: "save_memory",
+      arguments: { kind: "message", title: "x", content: "y" },
+    });
+    assert.equal(badKind.result.isError, true);
+  });
+});
+
 describe("otomatik kayıt kancası (MCP capture_messages)", () => {
   test("kanca biçiminde mco_ belirteciyle yazar, çift tetiklenmeyi ve boş içeriği atlar", async () => {
     // Panelden onaylanmış bir OAuth bağlantısının erişim belirteci (akışın kendisi oauth.test.ts'de).
