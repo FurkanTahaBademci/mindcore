@@ -257,8 +257,8 @@ function ProjectRow({ project: p, open, onToggle }: { project: Project; open: bo
           <td colSpan={4} style={{ background: "var(--surface-2)" }}>
             <div className="stack">
               <p className="small muted">
-                Bu dosyayı deponun köküne <code>.mindcore.json</code> adıyla koyun. Claude Code eklentisi bu projede
-                oturumları otomatik kaydeder. <code>scope</code> değerini <code>team</code> ya da <code>org</code> yaparak
+                Bu dosyayı deponun köküne <code>.mindcore.json</code> adıyla koyun. Bu projede oturumlar MCP bağlantısı
+                üzerinden otomatik kaydedilir. <code>scope</code> değerini <code>team</code> ya da <code>org</code> yaparak
                 kayıtları paylaşabilirsiniz.
               </p>
               <CodeBlock title=".mindcore.json" code={mindcoreJson(p.orgId, p.id)} />

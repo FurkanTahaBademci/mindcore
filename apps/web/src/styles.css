@@ -1678,3 +1678,101 @@ a.mem:hover {
   place-items: center;
   color: var(--muted);
 }
+
+/* ---------- Bağlan (MCP + OAuth) ---------- */
+
+.mcp-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.mcp-url code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.9375rem;
+}
+.tools-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.tool {
+  padding: 16px 18px;
+  display: grid;
+  gap: 8px;
+}
+.tool + .tool {
+  border-top: 1px solid var(--line);
+}
+.tool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tool-head h3 {
+  font-size: var(--step-1);
+}
+.tool-body {
+  color: var(--ink-2);
+  max-width: 72ch;
+}
+
+.consent {
+  display: grid;
+}
+.consent-row {
+  display: grid;
+  gap: 4px;
+  padding: 16px 20px;
+}
+.consent-row + .consent-row {
+  border-top: 1px solid var(--line);
+}
+.consent-label {
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+.consent-host {
+  font-size: var(--step-1);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.consent-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.consent-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.consent-list svg {
+  color: var(--muted);
+}
+.consent-actions .btn {
+  flex: 1;
+}
+.linkish {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}

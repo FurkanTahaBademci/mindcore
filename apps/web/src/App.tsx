@@ -8,7 +8,8 @@ import { InviteAccept, Landing, Login, NotFound } from "./pages/Public.tsx";
 import { Dashboard } from "./pages/Dashboard.tsx";
 import { Memories, MemoryDetail } from "./pages/Memories.tsx";
 import { Projects } from "./pages/Projects.tsx";
-import { ApiKeys } from "./pages/ApiKeys.tsx";
+import { Connect } from "./pages/Connect.tsx";
+import { Consent } from "./pages/Consent.tsx";
 import { Account } from "./pages/Account.tsx";
 import { Admin } from "./pages/Admin.tsx";
 import { Onboarding } from "./pages/Onboarding.tsx";
@@ -30,6 +31,7 @@ export function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/invite/:token" element={<InviteAccept />} />
+              <Route path="/connect/:id" element={<Consent />} />
               <Route
                 element={
                   <RequireAuth>
@@ -41,7 +43,8 @@ export function App() {
                 <Route path="/memories" element={<Memories />} />
                 <Route path="/memories/:id" element={<MemoryDetail />} />
                 <Route path="/projects" element={<Projects />} />
-                <Route path="/keys" element={<ApiKeys />} />
+                <Route path="/connect" element={<Connect />} />
+                <Route path="/keys" element={<Navigate to="/account" replace />} />
                 <Route path="/account" element={<Account />} />
                 <Route path="/welcome" element={<Onboarding />} />
                 <Route

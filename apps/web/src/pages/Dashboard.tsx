@@ -1,5 +1,5 @@
 import { Link, Navigate } from "react-router";
-import { api, type ApiKey, type EmbeddingStatus, type Memory, type Project, type RetrievalStats } from "../lib/api.tsx";
+import { api, ApiError, type EmbeddingStatus, type OAuthGrant, type Memory, type Project, type RetrievalStats } from "../lib/api.tsx";
 import { useMe } from "../lib/auth.tsx";
 import { formatNumber } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
@@ -75,7 +75,8 @@ function EmbeddingCard({ status }: { status: EmbeddingStatus }) {
 }
 
 interface Overview {
-  keys: ApiKey[];
+  /** null: OAuth uçları henüz yayında değil (404). */
+  grants: OAuthGrant[] | null;
   projects: Project[];
   embeddings: EmbeddingStatus | null;
   stats: RetrievalStats | null;
@@ -85,21 +86,25 @@ export function Dashboard() {
   useTitle("Genel bakış");
   const me = useMe();
   const overview = useAsync<Overview>(async () => {
-    const [keys, projects, embeddings, stats] = await Promise.all([
-      api.apiKeys(),
+    const [grants, projects, embeddings, stats] = await Promise.all([
+      api
+        .oauthGrants()
+        .then((r) => r.grants)
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        }),
       api.projects(),
       api.embeddingStatus().catch(() => null),
       api.retrievalStats().catch(() => null),
     ]);
-    return { keys, projects, embeddings, stats };
+    return { grants, projects, embeddings, stats };
   }, []);
   const recent = useAsync<Memory[]>(() => api.recentMemories({ limit: 8 }), []);
 
   const o = overview.state.status === "ready" ? overview.state.data : null;
-  const activeKeys = o?.keys.filter((k) => !k.revokedAt) ?? [];
-
-  // İlk giriş: etkin anahtarı olmayan kullanıcı kurulum rehberine yönlendirilir (bir kez kapatılabilir).
-  if (o && activeKeys.length === 0 && !onboardingDismissed(me.user.id)) {
+  // İlk giriş: hiç bağlı uygulaması olmayan kullanıcı kurulum rehberine yönlendirilir (bir kez kapatılabilir).
+  if (o && o.grants !== null && o.grants.length === 0 && !onboardingDismissed(me.user.id)) {
     return <Navigate to="/welcome" replace />;
   }
 
@@ -133,7 +138,7 @@ export function Dashboard() {
             sub={ownMemories === null ? "Sayım için anlamsal arama açık olmalı" : "Sizin yazdığınız"}
           />
           <Stat label="Projeler" value={formatNumber(o.projects.length)} sub={`${me.orgs.length} organizasyonda`} />
-          <Stat label="Etkin API anahtarı" value={formatNumber(activeKeys.length)} />
+          <Stat label="Bağlı uygulama" value={o.grants === null ? "—" : formatNumber(o.grants.length)} />
           <Stat
             label="Bağlam istekleri"
             value={o.stats ? formatNumber(o.stats.requests) : "—"}
@@ -163,7 +168,7 @@ export function Dashboard() {
               <Empty
                 title="Henüz kayıt yok"
                 action={
-                  <Link className="btn btn-primary" to="/welcome">
+                  <Link className="btn btn-primary" to="/connect">
                     Bir aracı bağla
                   </Link>
                 }
@@ -187,8 +192,8 @@ export function Dashboard() {
               <Link to="/memories">
                 Hafızada ara <Icon name="search" size={16} />
               </Link>
-              <Link to="/keys">
-                API anahtarı oluştur <Icon name="key" size={16} />
+              <Link to="/connect">
+                Bir aracı bağla <Icon name="link" size={16} />
               </Link>
               <Link to="/projects">
                 Proje ekle <Icon name="folder" size={16} />

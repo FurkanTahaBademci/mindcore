@@ -140,6 +140,21 @@ export interface PendingInvitation {
   invitedBy: { id: string; displayName: string } | null;
 }
 
+export interface OAuthRequest {
+  id: string;
+  client: { name: string; uri?: string | null };
+  redirectHost: string;
+  scopes: string[];
+  expiresAt: string;
+}
+
+export interface OAuthGrant {
+  id: string;
+  client: { name: string };
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 /** API'nin `{ error, message }` hata biçimi. `message` zaten Türkçedir. */
 export class ApiError extends Error {
   constructor(
@@ -246,7 +261,6 @@ export const api = {
 
   // API anahtarları
   apiKeys: () => request<ApiKey[]>("GET", "/v1/api-keys"),
-  createApiKey: (name: string) => request<CreatedApiKey>("POST", "/v1/api-keys", { body: { name } }),
   revokeApiKey: (id: string) => request<void>("DELETE", `/v1/api-keys/${enc(id)}`),
 
   // Projeler
@@ -269,6 +283,13 @@ export const api = {
   }) => request<SearchHit[]>("POST", "/v1/memories/search", { body }),
   embeddingStatus: () => request<EmbeddingStatus>("GET", "/v1/embeddings/status"),
   retrievalStats: () => request<RetrievalStats>("GET", "/v1/stats/retrieval"),
+
+  // MCP OAuth (tek tıkla bağlantı)
+  oauthRequest: (id: string) => request<OAuthRequest>("GET", `/v1/oauth/requests/${enc(id)}`),
+  oauthApprove: (id: string) => request<{ redirectUrl: string }>("POST", `/v1/oauth/requests/${enc(id)}/approve`),
+  oauthDeny: (id: string) => request<{ redirectUrl: string }>("POST", `/v1/oauth/requests/${enc(id)}/deny`),
+  oauthGrants: () => request<{ grants: OAuthGrant[] }>("GET", "/v1/oauth/grants"),
+  revokeOAuthGrant: (id: string) => request<void>("DELETE", `/v1/oauth/grants/${enc(id)}`),
 
   // Yönetim
   adminStats: () => request<AdminStats>("GET", "/v1/admin/stats"),

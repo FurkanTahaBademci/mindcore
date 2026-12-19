@@ -193,8 +193,8 @@ export function Memories() {
               <Empty
                 title="Hafızanız boş"
                 action={
-                  <Link className="btn btn-primary" to="/welcome">
-                    Claude Code'u bağla
+                  <Link className="btn btn-primary" to="/connect">
+                    Bir aracı bağla
                   </Link>
                 }
               >

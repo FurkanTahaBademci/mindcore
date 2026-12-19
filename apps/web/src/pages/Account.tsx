@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { api, errorMessage } from "../lib/api.tsx";
+import { api, errorMessage, type ApiKey } from "../lib/api.tsx";
 import { useMe } from "../lib/auth.tsx";
-import { formatDateTime, ROLE_LABELS } from "../lib/format.tsx";
-import { useTitle } from "../lib/hooks.tsx";
+import { formatDate, formatDateTime, formatRelative, ROLE_LABELS } from "../lib/format.tsx";
+import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
-import { Alert, Button, Field, StatusBadge } from "../components/ui.tsx";
+import { Alert, Button, ConfirmDialog, Field, StatusBadge, useToast } from "../components/ui.tsx";
 
 const MIN_PASSWORD = 10;
 
@@ -74,6 +74,8 @@ export function Account() {
       </div>
 
       <ChangePassword email={user.email} />
+
+      <LegacyKeys />
     </div>
   );
 }
@@ -163,9 +165,105 @@ function ChangePassword({ email }: { email: string }) {
           <Button type="submit" variant="primary" loading={busy}>
             Şifreyi değiştir
           </Button>
-          <span className="small muted">API anahtarlarınız etkilenmez.</span>
+          <span className="small muted">Bağlı uygulamalarınız etkilenmez.</span>
         </div>
       </form>
+    </section>
+  );
+}
+
+/**
+ * Eski API anahtarları: bağlantılar artık MCP (OAuth) ile kurulur. Kalan anahtarlar yalnızca listelenir ve
+ * iptal edilebilir; hiç etkin anahtar yoksa bölüm gösterilmez.
+ */
+function LegacyKeys() {
+  const toast = useToast();
+  const keys = useAsync<ApiKey[]>(() => api.apiKeys(), []);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const active = keys.state.status === "ready" ? keys.state.data.filter((k) => !k.revokedAt) : [];
+  if (active.length === 0) return null;
+
+  async function revoke() {
+    if (!revoking) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeApiKey(revoking.id);
+      keys.setData((xs) => xs.map((k) => (k.id === revoking.id ? { ...k, revokedAt: new Date().toISOString() } : k)));
+      toast("Anahtar iptal edildi");
+      setRevoking(null);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section" aria-labelledby="legacy-keys">
+      <div className="section-head">
+        <h2 id="legacy-keys">Eski API anahtarları</h2>
+      </div>
+      <p className="muted small" style={{ maxWidth: "64ch" }}>
+        Araçlar artık MCP bağlantısıyla, onay ekranı üzerinden bağlanır. Aşağıdaki anahtarlar önceki kurulumlardan kalmıştır;
+        kullanmıyorsanız iptal edin.
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Ad</th>
+              <th scope="col">Önek</th>
+              <th scope="col">Oluşturulma</th>
+              <th scope="col">Son kullanım</th>
+              <th scope="col" className="actions">
+                <span className="sr-only">İşlemler</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {active.map((k) => (
+              <tr key={k.id}>
+                <td style={{ fontWeight: 600 }}>{k.name}</td>
+                <td>
+                  <code>{k.keyPrefix}…</code>
+                </td>
+                <td className="muted">{formatDate(k.createdAt)}</td>
+                <td className="muted">{k.lastUsedAt ? formatRelative(k.lastUsedAt) : "Hiç kullanılmadı"}</td>
+                <td className="actions">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      setError(null);
+                      setRevoking(k);
+                    }}
+                  >
+                    İptal et
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ConfirmDialog
+        open={!!revoking}
+        title={`“${revoking?.name ?? ""}” iptal edilsin mi?`}
+        confirmLabel="Anahtarı iptal et"
+        busy={busy}
+        error={error}
+        onConfirm={revoke}
+        onClose={() => {
+          setRevoking(null);
+          setError(null);
+        }}
+      >
+        Bu anahtarı kullanan betik ya da araçlar hemen erişimini kaybeder. İşlem geri alınamaz.
+      </ConfirmDialog>
     </section>
   );
 }

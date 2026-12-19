@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { safeNext } from "../lib/nav.tsx";
 import { api, ApiError, errorMessage, type InvitationInfo } from "../lib/api.tsx";
 import { useAuth } from "../lib/auth.tsx";
 import { formatDateTime } from "../lib/format.tsx";
@@ -134,7 +135,7 @@ export function Landing() {
           <ol className="steps">
             <li>
               <h3>Bağlayın</h3>
-              <p>Panelden bir API anahtarı alın ve aracınıza MCP sunucusu olarak ekleyin. Kurulum iki dakika sürer.</p>
+              <p>Aracınıza MINDCORE adresini MCP sunucusu olarak ekleyin ve açılan ekranda bağlantıyı onaylayın. Anahtar kopyalamak gerekmez.</p>
             </li>
             <li>
               <h3>Biriksin</h3>
@@ -203,7 +204,9 @@ export function Login() {
   const { state, refresh } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string; reason?: string } | null)?.from;
+  const [search] = useSearchParams();
+  const from =
+    safeNext(search.get("next")) ?? safeNext((location.state as { from?: string; reason?: string } | null)?.from);
   const reason =
     (location.state as { reason?: string } | null)?.reason ?? (state.status === "anonymous" ? state.reason : undefined);
 
@@ -222,7 +225,7 @@ export function Login() {
     try {
       await api.login(email.trim(), password);
       await refresh();
-      navigate(from && from.startsWith("/") ? from : "/dashboard", { replace: true });
+      navigate(from ?? "/dashboard", { replace: true });
     } catch (err) {
       setError({ code: err instanceof ApiError ? err.code : "unknown", message: errorMessage(err) });
       setBusy(false);
@@ -241,7 +244,7 @@ export function Login() {
           </div>
           {suspended ? (
             <Alert tone="warn">
-              <strong>Hesabınız askıya alınmış.</strong> Panel, API anahtarları ve MCP bağlantısı bu süre boyunca
+              <strong>Hesabınız askıya alınmış.</strong> Panel ve MCP bağlantıları bu süre boyunca
               kullanılamaz; kayıtlarınız silinmez. Yeniden açılması için yöneticinizle görüşün.
             </Alert>
           ) : error ? (

@@ -1,7 +1,5 @@
 /** Kurulum rehberinde ve proje sayfasında gösterilen, kopyalanmaya hazır parçalar. */
 
-export const KEY_PLACEHOLDER = "mc_...";
-
 export function origin() {
   return window.location.origin;
 }
@@ -9,42 +7,6 @@ export function origin() {
 export function mcpUrl() {
   return `${origin()}/mcp`;
 }
-
-export const envBash = (key: string) =>
-  `# ~/.bashrc veya ~/.zshrc dosyanıza ekleyin
-export MINDCORE_API_URL=${origin()}
-export MINDCORE_API_KEY=${key}`;
-
-export const envPowerShell = (key: string) =>
-  `# Kalıcı kullanıcı ortam değişkenleri (yeni terminalde geçerli olur)
-setx MINDCORE_API_URL "${origin()}"
-setx MINDCORE_API_KEY "${key}"`;
-
-export const claudeMcpAdd = (key: string) =>
-  `claude mcp add --transport http --scope user mindcore ${mcpUrl()} \\
-  --header "Authorization: Bearer ${key}"`;
-
-export const claudePlugin = () =>
-  `# Claude Code içinde:
-/plugin marketplace add FurkanTahaBademci/mindcore
-/plugin install mindcore@mindcore
-
-# ya da depo klonluysa doğrudan:
-claude --plugin-dir ./plugins/claude-code`;
-
-export const genericMcpJson = (key: string) =>
-  JSON.stringify(
-    {
-      mcpServers: {
-        mindcore: {
-          url: mcpUrl(),
-          headers: { Authorization: `Bearer ${key}` },
-        },
-      },
-    },
-    null,
-    2,
-  );
 
 export const mindcoreJson = (orgId: string, projectId?: string) =>
   JSON.stringify(
@@ -57,3 +19,26 @@ export const mindcoreJson = (orgId: string, projectId?: string) =>
     null,
     2,
   );
+
+/* ---------- Tek tıkla (OAuth) kurulum ---------- */
+
+function base64Utf8(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/** Cursor MCP kurulum bağlantısı: config = sunucu yapılandırması (adsız), base64 + URL kodlu. */
+export const cursorInstallLink = () =>
+  `cursor://anysphere.cursor-deeplink/mcp/install?name=mindcore&config=${encodeURIComponent(
+    base64Utf8(JSON.stringify({ url: mcpUrl() })),
+  )}`;
+
+/** VS Code MCP kurulum bağlantısı: JSON.stringify + URL kodlama. */
+export const vscodeInstallLink = (insiders = false) =>
+  `${insiders ? "vscode-insiders" : "vscode"}:mcp/install?${encodeURIComponent(
+    JSON.stringify({ name: "mindcore", type: "http", url: mcpUrl() }),
+  )}`;
+
+export const claudeCodeOAuth = () => `claude mcp add --transport http --scope user mindcore ${mcpUrl()}`;

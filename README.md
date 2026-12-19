@@ -73,7 +73,7 @@ platformlar: [plugins/README.md](plugins/README.md).
 
 ## Web paneli
 
-`apps/web`: React + Vite ile yazılmış panel (giriş, kurulum rehberi, hafıza arama, projeler, API anahtarları,
+`apps/web`: React + Vite ile yazılmış panel (giriş, MCP ile tek tıkla bağlantı ve OAuth onay ekranı, kurulum rehberi, hafıza arama, projeler,
 hesap ve yönetim). API ile aynı alan adında sunulur; oturum çerezle tutulur. Kayıt yalnızca davetle yapılır
 (`npm run admin -- invite-link --email ...` ya da paneldeki Yönetim sayfası). Sözleşme: [docs/WEB-API.md](docs/WEB-API.md).
 
