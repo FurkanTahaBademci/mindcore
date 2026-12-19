@@ -1,4 +1,5 @@
-import type { AccessContext, MemoryKind, Scope } from "@mindcore/core";
+import { extractSearchTerms, toTsQueryText } from "@mindcore/core";
+import type { AccessContext, MemoryKind, Scope, SearchTermOptions } from "@mindcore/core";
 import type { Db } from "../pool.ts";
 
 export interface Memory {
@@ -165,6 +166,8 @@ export interface SearchOptions {
   projectId?: string;
   kinds?: MemoryKind[];
   limit: number;
+  /** Terim çıkarma ayarları (ölçüm/deney için); verilmezse varsayılanlar. */
+  termOptions?: SearchTermOptions;
 }
 
 export interface SearchHit extends Memory {
@@ -173,11 +176,16 @@ export interface SearchHit extends Memory {
 
 /**
  * Tam metin arama + yakınlık. Skor: ts_rank_cd * zaman ağırlığı (yarı ömür ≈ 30 gün).
- * Faz 2'de pgvector ile anlamsal arama bu fonksiyonun yanına eklenip sonuçlar birleştirilecek.
+ *
+ * Sorgu terimleri etkisiz kelimelerden arındırılıp OR ile aranır (doğal dil soruları için);
+ * daha çok terim eşleşen kayıt ts_rank_cd ile öne çıkar. tsquery yalnızca
+ * `extractSearchTerms` çıktısından kurulur — kullanıcı metni doğrudan to_tsquery'ye gitmez.
  */
 export async function searchMemories(db: Db, ctx: AccessContext, opts: SearchOptions): Promise<SearchHit[]> {
+  const terms = extractSearchTerms(opts.query, opts.termOptions);
+  if (terms.length === 0) return [];
   const { rows } = await db.query(
-    `WITH q AS (SELECT websearch_to_tsquery('simple', $4) AS tsq)
+    `WITH q AS (SELECT to_tsquery('simple', $4) AS tsq)
      SELECT ${MEMORY_COLUMNS},
             ts_rank_cd(m.tsv, q.tsq) *
             (1.0 / (1.0 + EXTRACT(EPOCH FROM (now() - m.occurred_at)) / 2592000.0)) AS rank
@@ -186,9 +194,9 @@ export async function searchMemories(db: Db, ctx: AccessContext, opts: SearchOpt
         AND m.tsv @@ q.tsq
         AND ($5::uuid IS NULL OR m.project_id = $5)
         AND ($6::text[] IS NULL OR m.kind = ANY($6))
-      ORDER BY rank DESC
+      ORDER BY rank DESC, m.occurred_at DESC
       LIMIT $7`,
-    [...visibilityParams(ctx, opts.orgId), opts.query, opts.projectId ?? null, opts.kinds ?? null, opts.limit],
+    [...visibilityParams(ctx, opts.orgId), toTsQueryText(terms), opts.projectId ?? null, opts.kinds ?? null, opts.limit],
   );
   return rows.map((r) => ({ ...mapMemory(r), rank: Number(r.rank) }));
 }

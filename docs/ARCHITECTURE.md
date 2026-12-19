@@ -134,6 +134,7 @@ Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `sem
 | Parçalama | ~400 karakter, 80 örtüşme, kayıt başına en fazla 16 parça (MiniLM girdi sınırı 128 token). Skor = en benzer parça. |
 | Birleştirme | Reciprocal Rank Fusion (k=60): ts_rank ile kosinüs aynı ölçekte olmadığı için yalnızca sıra kullanılır. |
 | Eşik | Model başına en düşük benzerlik (MiniLM: 0.15); konu dışı sorgular boş döner. |
+| Kelime araması | Soru etkisiz kelimelerden (küçük TR/EN listesi, `packages/core/src/search-terms.ts`) arındırılır, terimler **OR** ile aranır; çok terim eşleşen kayıt `ts_rank_cd` ile öne çıkar. ≥4 harfli kelimeler önek olarak aranır, 5 harften uzunlar 5 harfe kesilir (`kararları` → `karar:*`): Türkçe ekler için kaba kök yerine geçer. tsquery yalnızca temizlenmiş terimlerden kurulur. Migration gerekmez (sorgu tarafı). |
 | Dayanıklılık | Sağlayıcı hata verirse arama kelime aramasına düşer (`mode: "keyword"` döner). İşçi başarısız kayıtları üstel geri çekilmeyle 6 kez dener. |
 | Yetki | Vektör sorgusu aynı `VISIBLE` filtresini kullanır. |
 
@@ -149,9 +150,30 @@ Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `sem
 
 | Mod | İlk sırada doğru | İlk 3'te doğru | MRR | Sonuçsuz soru | Konu dışı sorguya sonuç |
 |---|---|---|---|---|---|
-| keyword | 0/10 | 0/10 | 0.00 | 10/10 | 0 |
+| keyword (eski: AND) | 0/10 | 0/10 | 0.00 | 10/10 | 0 |
 | semantic | 7/10 | 9/10 | 0.81 | 0/10 | 0 |
 | hybrid | 7/10 | 9/10 | 0.81 | 0/10 | 0 |
+
+Bu tablo kelime araması OR'a geçmeden önce alındı; o veri seti depoda yok, yeni kelime araması
+onunla yeniden ölçülmedi.
+
+**Kelime araması: AND → OR + etkisiz kelime + önek** (ayrı, depoda duran veri:
+`packages/db/src/repositories/memories.test.ts`; 8 kayıt, 10 TR/EN doğal dil sorusu, 2 konu dışı sorgu,
+yalnızca kelime modu, 5 sonuç):
+
+| Kelime araması | İlk sırada doğru | İlk 3'te doğru | MRR | Sonuçsuz soru | Konu dışı sorguya sonuç |
+|---|---|---|---|---|---|
+| Eski (`websearch_to_tsquery`, AND) | 0/10 | 0/10 | 0.00 | 10/10 | 0 |
+| OR, önek yok | 6/10 | 7/10 | 0.65 | 3/10 | 0 |
+| OR + önek (kesme yok) | 7/10 | 8/10 | 0.75 | 2/10 | 0 |
+| **OR + önek, 5 harfe kesme (seçilen)** | 8/10 | 9/10 | 0.85 | 1/10 | 0 |
+| OR + önek, 4 harfe kesme | 9/10 | 10/10 | 0.95 | 0/10 | 0 |
+
+4 harf daha yüksek çıktı ama fark tek soruda ("şifreler nasıl gizleniyor" → `gizl:*` başlıktaki
+"Gizli"ye tesadüfen değdi) ve gürültüyü artırıyor (ör. "plan" → "planned"); 10 soruluk bir sette
+buna göre ayar yapmak aşırı uyum olurdu, 5 seçildi. Kalan ıska eş anlamlı (şifre/parola) sorusu:
+kelime araması bunu çözemez, anlamsal arama içindir. Bu set küçük ve geliştirici tarafından
+yazılmıştır; yalnızca davranışın doğru yönde olduğunu gösterir.
 
 > Bu, sistemin çalıştığını gösteren bir duman testidir; araştırma sonucu değildir. Veri seti
 > çok küçüktür ve geliştirici tarafından yazılmıştır. Rapor için gerçek proje geçmişinden,
@@ -172,8 +194,8 @@ Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `sem
 
 ### Faz 2 — Arama kalitesi ve çoklu platform
 - [x] Anlamsal arama: `Embedder` arayüzü, yerel/OpenAI sağlayıcılar, arka plan işçisi, RRF ile hibrit arama.
-- [ ] Kelime araması doğal dil sorularında AND mantığı yüzünden boş dönüyor (yukarıdaki tabloda 0/10):
-  sorgu terimlerinin OR ile aranması ve etkisiz kelimelerin atılması.
+- [x] Kelime araması doğal dil sorularında AND yüzünden boş dönüyordu: terimler OR ile aranıyor,
+  etkisiz kelimeler atılıyor, Türkçe ekler için önek eşleşmesi var (küçük sette ilk sırada 0/10 → 8/10, §5.1).
 - [ ] İşçiyi ayrı süreç olarak çalıştırma (`apps/worker`, `EMBEDDING_WORKER=off` ile API'den ayırma).
 - Otomatik sınıflandırma: konu/teknoloji etiketleri, karar tespiti, `memory_links`.
 - Oturum özetleme: uzun konuşmaları `summary` kaydına indirgeme (bağlamda önce özet).
@@ -191,8 +213,10 @@ Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `sem
 
 ## 7. Bilinen sınırlamalar
 - `estimateTokens` ≈ karakter/4 tahminidir; ölçüm için gerçek tokenizer gerekir.
-- `simple` FTS sözlüğü Türkçe kök bulma yapmaz ("kararlar" ≠ "karar"); anlamsal arama bu açığı
-  büyük ölçüde kapatıyor.
+- `simple` FTS sözlüğü Türkçe kök bulma yapmaz. Sorgu tarafında 5 harfe kesilmiş önek eşleşmesi
+  ("kararlar" → `karar:*`) bunu kabaca kapatır ama kök değildir: kısa köklerde ıskalar, uzun
+  kelimelerde fazladan eşleşir ("kullanıyoruz" → `kulla:*` "kullanıcı"yı da bulur). Eş anlamlılar
+  (şifre/parola) için anlamsal arama gerekir.
 - Vektör araması tam taramadır (indeks yok). Prototip ölçeğinde yeterli; büyük veride model
   başına HNSW ifade indeksi ve pgvector `iterative_scan` gerekir (Faz 3).
 - 0.15 eşiği gevşektir: konu dışı soruları eler ama zayıf ilgili kayıtlar da bağlama girer.
