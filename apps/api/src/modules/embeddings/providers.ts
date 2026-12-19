@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Embedder } from "@mindcore/core";
+import { CHUNKER, type Embedder } from "@mindcore/core";
 import type { EmbeddingConfig } from "../../config.ts";
 
 /**
@@ -11,6 +11,18 @@ import type { EmbeddingConfig } from "../../config.ts";
 const MIN_SIMILARITY: Record<string, number> = {
   "Xenova/paraphrase-multilingual-MiniLM-L12-v2": 0.15,
 };
+
+/**
+ * get_context eşiği (bağlama girmek için). Gerçek konuşma verisinde (~120 kayıt) konu dışı
+ * sorguların en iyi benzerliği 0.23–0.39, doğru kayıtlarınki 0.45–0.65 ölçüldü; 0.15
+ * konu dışını elemiyordu. Ayrıntı ve ölçüm sınırları: docs/ARCHITECTURE.md §5.1.
+ */
+const CONTEXT_MIN_SIMILARITY: Record<string, number> = {
+  "Xenova/paraphrase-multilingual-MiniLM-L12-v2": 0.42,
+};
+
+/** Vektör kimliği: model + parçalama sürümü (parçalama değişince yeniden vektörleştirme tetiklenir). */
+const vectorId = (provider: string, model: string) => `${provider}:${model}#${CHUNKER.version}`;
 
 type FeatureExtractor = (
   texts: string[],
@@ -36,8 +48,9 @@ export function localEmbedder(cfg: EmbeddingConfig): Embedder {
     }));
 
   return {
-    id: `local:${cfg.model}`,
+    id: vectorId("local", cfg.model),
     minSimilarity: cfg.minSimilarity ?? MIN_SIMILARITY[cfg.model] ?? 0,
+    contextMinSimilarity: CONTEXT_MIN_SIMILARITY[cfg.model],
     async embed(texts, kind) {
       const extract = await load();
       const input = isE5 ? texts.map((t) => (kind === "query" ? "query: " : "passage: ") + t) : texts;
@@ -55,7 +68,7 @@ export function localEmbedder(cfg: EmbeddingConfig): Embedder {
 export function openAiEmbedder(cfg: EmbeddingConfig): Embedder {
   const url = cfg.baseUrl.replace(/\/$/, "") + "/embeddings";
   return {
-    id: `openai:${cfg.model}${cfg.dimensions ? `:${cfg.dimensions}` : ""}`,
+    id: vectorId("openai", `${cfg.model}${cfg.dimensions ? `:${cfg.dimensions}` : ""}`),
     minSimilarity: cfg.minSimilarity ?? 0,
     async embed(texts) {
       const out: number[][] = [];

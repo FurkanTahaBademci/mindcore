@@ -77,3 +77,25 @@ export function extractSearchTerms(query: string, options: SearchTermOptions = {
 export function toTsQueryText(terms: readonly SearchTerm[]): string {
   return terms.map((t) => `'${t.text}'${t.prefix ? ":*" : ""}`).join(" | ");
 }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+
+/**
+ * Metinde kaç farklı terimin geçtiğini ve ilk eşleşmenin konumunu bulur (FTS'in uygulama
+ * tarafı yaklaşığı: kelime başında eşleşme, önekli terimde devamı serbest).
+ * Bağlam alaka eşiği ve uzun kayıtta alıntı konumu için kullanılır.
+ */
+export function matchTerms(text: string, terms: readonly SearchTerm[]): { count: number; first: number } {
+  // "İ".toLowerCase() iki karakter üretir; önce dönüştürmek konumları korur.
+  const lower = text.replace(/İ/g, "i").toLowerCase();
+  let count = 0;
+  let first = -1;
+  for (const t of terms) {
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(t.text)}${t.prefix ? "" : "(?![\\p{L}\\p{N}])"}`, "u");
+    const m = re.exec(lower);
+    if (!m) continue;
+    count++;
+    if (first < 0 || m.index < first) first = m.index;
+  }
+  return { count, first };
+}

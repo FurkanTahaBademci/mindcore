@@ -98,7 +98,11 @@ export async function upsertSession(
   return rows[0].id;
 }
 
-/** Toplu ekleme. Aynı sourceRef ile gelen kayıtlar sessizce atlanır. */
+/**
+ * Toplu ekleme. Sessizce atlananlar: aynı (kullanıcı, platform, sourceRef) ve aynı sahibin aynı
+ * projede silinmemiş, içeriği birebir aynı (content_hash) kaydı (mesaj türü hariç; migration 005).
+ * ON CONFLICT hedefsizdir: iki benzersizlik kuralından hangisi çakışırsa çakışsın hata değil atlama.
+ */
 export async function insertMemories(db: Db, items: NewMemory[]): Promise<{ inserted: string[]; skipped: number }> {
   if (items.length === 0) return { inserted: [], skipped: 0 };
   const { rows } = await db.query(
@@ -113,7 +117,7 @@ export async function insertMemories(db: Db, items: NewMemory[]): Promise<{ inse
         scope text, kind text, source_platform text, source_ref text, title text, content text,
         content_hash text, file_path text, tags text[], metadata jsonb, token_count int,
         occurred_at timestamptz)
-     ON CONFLICT (owner_user_id, source_platform, source_ref) DO NOTHING
+     ON CONFLICT DO NOTHING
      RETURNING id`,
     [
       JSON.stringify(
@@ -176,6 +180,8 @@ export interface SearchHit extends Memory {
 
 /**
  * Tam metin arama + yakınlık. Skor: ts_rank_cd * zaman ağırlığı (yarı ömür ≈ 30 gün).
+ * ts_rank_cd normalizasyon bayrağı 1 (skor / (1 + log(belge uzunluğu))): uzun konuşma
+ * mesajları yalnızca uzun oldukları için kısa karar kayıtlarının önüne geçmesin.
  *
  * Sorgu terimleri etkisiz kelimelerden arındırılıp OR ile aranır (doğal dil soruları için);
  * daha çok terim eşleşen kayıt ts_rank_cd ile öne çıkar. tsquery yalnızca
@@ -187,7 +193,7 @@ export async function searchMemories(db: Db, ctx: AccessContext, opts: SearchOpt
   const { rows } = await db.query(
     `WITH q AS (SELECT to_tsquery('simple', $4) AS tsq)
      SELECT ${MEMORY_COLUMNS},
-            ts_rank_cd(m.tsv, q.tsq) *
+            ts_rank_cd(m.tsv, q.tsq, 1) *
             (1.0 / (1.0 + EXTRACT(EPOCH FROM (now() - m.occurred_at)) / 2592000.0)) AS rank
        FROM memories m, q
       WHERE ${VISIBLE}

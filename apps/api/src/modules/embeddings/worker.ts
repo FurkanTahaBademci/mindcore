@@ -1,4 +1,4 @@
-import { chunkText, type Embedder } from "@mindcore/core";
+import { chunkText, embeddingText, type Embedder } from "@mindcore/core";
 import { findPendingEmbeddings, markEmbeddingFailed, saveEmbeddings, type Db, type PendingEmbedding } from "@mindcore/db";
 
 interface Logger {
@@ -13,7 +13,7 @@ export interface WorkerOptions {
   maxAttempts?: number;
 }
 
-const textOf = (m: PendingEmbedding) => [m.title, m.filePath, m.content].filter(Boolean).join("\n");
+const textOf = (m: PendingEmbedding) => embeddingText(m);
 
 /**
  * Arka plan vektör işçisi. Kayıt eklemeyi yavaşlatmamak için vektörler ayrı üretilir:

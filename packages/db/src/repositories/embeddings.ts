@@ -86,7 +86,8 @@ export interface VectorSearchOptions {
 }
 
 /**
- * Kosinüs benzerliğiyle arama; bir kaydın skoru en benzer parçasının skorudur.
+ * Kosinüs benzerliğiyle arama; bir kaydın skoru en benzer parçasının skorudur ve o parçanın
+ * sırası (chunkIndex) da döner: paketleyici uzun kayıtlarda alıntıyı bu parçadan alır.
  * Görünürlük filtresi aynı sorguda uygulanır (kiracılar arası sızıntı olmaz).
  * Şimdilik tam tarama: Faz 3'te HNSW indeksi + iterative scan.
  */
@@ -94,18 +95,21 @@ export async function vectorSearch(
   db: Db,
   ctx: AccessContext,
   opts: VectorSearchOptions,
-): Promise<Array<{ id: string; similarity: number }>> {
+): Promise<Array<{ id: string; similarity: number; chunkIndex: number }>> {
   const { rows } = await db.query(
-    `SELECT e.memory_id AS id, max(1 - (e.embedding <=> $4::vector)) AS similarity
-       FROM memory_embeddings e
-       JOIN memories m ON m.id = e.memory_id
-      WHERE e.model = $5 AND ${VISIBLE}
-        AND ($6::uuid IS NULL OR m.project_id = $6)
-        AND ($7::text[] IS NULL OR m.kind = ANY($7))
-      GROUP BY e.memory_id
-     HAVING max(1 - (e.embedding <=> $4::vector)) >= $8
-      ORDER BY similarity DESC
-      LIMIT $9`,
+    `SELECT id, chunk_index, similarity FROM (
+       SELECT DISTINCT ON (e.memory_id) e.memory_id AS id, e.chunk_index,
+              1 - (e.embedding <=> $4::vector) AS similarity
+         FROM memory_embeddings e
+         JOIN memories m ON m.id = e.memory_id
+        WHERE e.model = $5 AND ${VISIBLE}
+          AND ($6::uuid IS NULL OR m.project_id = $6)
+          AND ($7::text[] IS NULL OR m.kind = ANY($7))
+        ORDER BY e.memory_id, e.embedding <=> $4::vector
+     ) best
+     WHERE similarity >= $8
+     ORDER BY similarity DESC
+     LIMIT $9`,
     [
       ...visibilityParams(ctx, opts.orgId),
       toVector(opts.embedding),
@@ -116,7 +120,7 @@ export async function vectorSearch(
       opts.limit,
     ],
   );
-  return rows.map((r) => ({ id: r.id, similarity: Number(r.similarity) }));
+  return rows.map((r) => ({ id: r.id, similarity: Number(r.similarity), chunkIndex: Number(r.chunk_index) }));
 }
 
 /** Kullanıcının kendi kayıtları için işleme durumu. */
