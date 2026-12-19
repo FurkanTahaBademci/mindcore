@@ -70,3 +70,18 @@ platformlar: [plugins/README.md](plugins/README.md).
 | `npm run typecheck` | Tüm paketlerde tip denetimi |
 | `npm test` | Birim + entegrasyon testleri (Docker gerekmez; `TEST_DATABASE_URL` verilirse gerçek Postgres kullanılır) |
 | `npm run admin -- create-user/create-key` | Kullanıcı ve anahtar yönetimi |
+
+## Web paneli
+
+`apps/web`: React + Vite ile yazılmış panel (giriş, kurulum rehberi, hafıza arama, projeler, API anahtarları,
+hesap ve yönetim). API ile aynı alan adında sunulur; oturum çerezle tutulur. Kayıt yalnızca davetle yapılır
+(`npm run admin -- invite-link --email ...` ya da paneldeki Yönetim sayfası). Sözleşme: [docs/WEB-API.md](docs/WEB-API.md).
+
+```bash
+npm run dev           # API, http://localhost:8787
+npm run web:dev       # panel, http://localhost:5173 (/v1, /mcp, /health API'ye yönlendirilir)
+npm run web:build     # statik dosyalar: apps/web/dist
+```
+
+Üretimde `apps/web/dist` statik olarak sunulur; bilinmeyen yollar `index.html`'e düşmeli (SPA), `/v1/*`, `/mcp`
+ve `/health` API'ye yönlendirilmelidir.

@@ -1,0 +1,294 @@
+/**
+ * MINDCORE API istemcisi. Panel API ile aynı alan adında çalışır (göreli yollar, çerezle oturum).
+ * Sözleşme: docs/WEB-API.md ve docs/ARCHITECTURE.md §5.
+ */
+
+export type UserStatus = "invited" | "active" | "suspended";
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  status: UserStatus;
+  isAdmin: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export type OrgRole = "owner" | "admin" | "member";
+
+export interface Org {
+  id: string;
+  name: string;
+  slug: string;
+  role?: OrgRole;
+}
+
+export interface TeamMembership {
+  id: string;
+  orgId: string;
+  role: "maintainer" | "member";
+}
+
+export interface Me {
+  user: User;
+  orgs: Org[];
+  teams: TeamMembership[];
+}
+
+export type Scope = "personal" | "team" | "org";
+export const MEMORY_KINDS = ["message", "conversation", "code", "file", "decision", "note", "summary"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+export type SearchMode = "hybrid" | "keyword" | "semantic";
+
+export interface Memory {
+  id: string;
+  orgId: string;
+  ownerUserId: string;
+  projectId: string | null;
+  teamId: string | null;
+  sessionId: string | null;
+  scope: Scope;
+  kind: MemoryKind;
+  sourcePlatform: string;
+  title: string | null;
+  content: string;
+  filePath: string | null;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  tokenCount: number;
+  occurredAt: string;
+  createdAt: string;
+}
+
+export interface SearchHit {
+  id: string;
+  kind: MemoryKind;
+  scope: Scope;
+  title: string | null;
+  filePath: string | null;
+  projectId: string | null;
+  platform: string;
+  occurredAt: string;
+  tokenCount: number;
+  score: number;
+  matchedBy: string[];
+  similarity: number | null;
+  snippet: string;
+}
+
+export interface Project {
+  id: string;
+  orgId: string;
+  teamId: string | null;
+  name: string;
+  slug: string;
+  repoUrl: string | null;
+  createdAt: string;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface CreatedApiKey {
+  id: string;
+  name: string;
+  key: string;
+  note?: string;
+}
+
+export type EmbeddingStatus =
+  | { enabled: false }
+  | { enabled: true; model: string; minSimilarity: number; done: number; failed: number; pending: number };
+
+export interface RetrievalStats {
+  requests: number;
+  returned_tokens: number;
+  baseline_tokens: number;
+  avg_latency_ms: number;
+}
+
+export interface InvitationInfo {
+  email: string;
+  displayName: string | null;
+  kind: "invite" | "reset";
+  expiresAt: string;
+}
+
+export interface AdminStats {
+  users: { total: number; active: number; invited: number; suspended: number; admins: number };
+  orgs: number;
+  projects: number;
+  memories: number;
+  apiKeys: number;
+}
+
+export type AdminUser = User & { apiKeyCount: number; memoryCount: number };
+
+export interface PendingInvitation {
+  id: string;
+  email: string;
+  kind: "invite" | "reset";
+  createdAt: string;
+  expiresAt: string;
+  invitedBy: { id: string; displayName: string } | null;
+}
+
+/** API'nin `{ error, message }` hata biçimi. `message` zaten Türkçedir. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type UnauthorizedHandler = (reason: "expired" | "suspended") => void;
+let onUnauthorized: UnauthorizedHandler | null = null;
+
+/** Oturum düştüğünde (401) çağrılacak işleyici; AuthProvider kaydeder. */
+export function setUnauthorizedHandler(fn: UnauthorizedHandler | null) {
+  onUnauthorized = fn;
+}
+
+interface RequestOptions {
+  body?: unknown;
+  /** 401'de genel oturum düşme işleyicisini tetikleme (giriş formu, oturum kontrolü). */
+  silent401?: boolean;
+  signal?: AbortSignal;
+}
+
+const FALLBACK_MESSAGES: Record<number, string> = {
+  0: "Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+  401: "Oturumunuz sona erdi. Lütfen yeniden giriş yapın.",
+  403: "Bu işlem için yetkiniz yok.",
+  404: "İstenen kayıt bulunamadı.",
+  429: "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.",
+};
+
+async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (method !== "GET") headers["x-requested-with"] = "mindcore-web";
+  // Gövdesiz isteklerde content-type gönderilmez (API boş JSON gövdesini reddeder).
+  if (opts.body !== undefined) headers["content-type"] = "application/json";
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: "include",
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new ApiError(0, "network", FALLBACK_MESSAGES[0]!);
+  }
+
+  if (res.status === 204) return undefined as T;
+
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    const body = (data ?? {}) as { error?: string; message?: string };
+    const err = new ApiError(
+      res.status,
+      body.error ?? `http_${res.status}`,
+      body.message ?? FALLBACK_MESSAGES[res.status] ?? `Beklenmeyen bir hata oluştu (${res.status}).`,
+    );
+    if (!opts.silent401) {
+      if (res.status === 401) onUnauthorized?.("expired");
+      else if (err.code === "account_suspended") onUnauthorized?.("suspended");
+    }
+    throw err;
+  }
+  return data as T;
+}
+
+const enc = encodeURIComponent;
+
+function query(params: Record<string, string | number | undefined>) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+export const api = {
+  // Kimlik
+  me: (signal?: AbortSignal) => request<Me>("GET", "/v1/me", { silent401: true, signal }),
+  login: (email: string, password: string) =>
+    request<{ user: User }>("POST", "/v1/auth/login", { body: { email, password }, silent401: true }),
+  logout: () => request<void>("POST", "/v1/auth/logout", { silent401: true }),
+  invitation: (token: string) =>
+    request<InvitationInfo>("GET", `/v1/auth/invitations/${enc(token)}`, { silent401: true }),
+  acceptInvitation: (token: string, body: { displayName?: string; password: string }) =>
+    request<{ user: User }>("POST", `/v1/auth/invitations/${enc(token)}/accept`, { body, silent401: true }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>("POST", "/v1/auth/password", { body: { currentPassword, newPassword } }),
+
+  // API anahtarları
+  apiKeys: () => request<ApiKey[]>("GET", "/v1/api-keys"),
+  createApiKey: (name: string) => request<CreatedApiKey>("POST", "/v1/api-keys", { body: { name } }),
+  revokeApiKey: (id: string) => request<void>("DELETE", `/v1/api-keys/${enc(id)}`),
+
+  // Projeler
+  projects: (orgId?: string) => request<Project[]>("GET", `/v1/projects${query({ orgId })}`),
+  createProject: (body: { orgId: string; name: string; slug: string; repoUrl?: string }) =>
+    request<Project>("POST", "/v1/projects", { body }),
+
+  // Hafıza
+  recentMemories: (params: { orgId?: string; projectId?: string; limit?: number }) =>
+    request<Memory[]>("GET", `/v1/memories${query(params)}`),
+  memory: (id: string) => request<Memory>("GET", `/v1/memories/${enc(id)}`),
+  deleteMemory: (id: string) => request<void>("DELETE", `/v1/memories/${enc(id)}`),
+  searchMemories: (body: {
+    query: string;
+    mode: SearchMode;
+    orgId?: string;
+    projectId?: string;
+    kinds?: MemoryKind[];
+    limit?: number;
+  }) => request<SearchHit[]>("POST", "/v1/memories/search", { body }),
+  embeddingStatus: () => request<EmbeddingStatus>("GET", "/v1/embeddings/status"),
+  retrievalStats: () => request<RetrievalStats>("GET", "/v1/stats/retrieval"),
+
+  // Yönetim
+  adminStats: () => request<AdminStats>("GET", "/v1/admin/stats"),
+  adminUsers: () => request<{ users: AdminUser[] }>("GET", "/v1/admin/users"),
+  adminUpdateUser: (id: string, body: { status?: "active" | "suspended"; isAdmin?: boolean; displayName?: string }) =>
+    request<{ user: User }>("PATCH", `/v1/admin/users/${enc(id)}`, { body }),
+  adminInvite: (body: { email: string; displayName?: string; isAdmin?: boolean; orgId?: string }) =>
+    request<{ invitation: { id: string; email: string; kind: string; expiresAt: string }; url: string }>(
+      "POST",
+      "/v1/admin/invitations",
+      { body },
+    ),
+  adminInvitations: () => request<{ invitations: PendingInvitation[] }>("GET", "/v1/admin/invitations"),
+  adminRevokeInvitation: (id: string) => request<void>("DELETE", `/v1/admin/invitations/${enc(id)}`),
+  adminResetLink: (id: string) =>
+    request<{ url: string; expiresAt: string }>("POST", `/v1/admin/users/${enc(id)}/reset-link`),
+};
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof Error) return err.message;
+  return "Beklenmeyen bir hata oluştu.";
+}

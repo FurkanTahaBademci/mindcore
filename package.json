@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "npm run dev -w @mindcore/api",
     "start": "npm run start -w @mindcore/api",
+    "web:dev": "npm run dev -w @mindcore/web",
+    "web:build": "npm run build -w @mindcore/web",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:migrate": "npm run migrate -w @mindcore/db",
