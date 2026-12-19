@@ -42,6 +42,11 @@ export async function findOrgBySlug(db: Db, slug: string): Promise<Org | null> {
   return rows[0] ?? null;
 }
 
+export async function getOrg(db: Db, id: string): Promise<Org | null> {
+  const { rows } = await db.query("SELECT id, name, slug FROM organizations WHERE id = $1", [id]);
+  return rows[0] ?? null;
+}
+
 export async function listOrgsForUser(db: Db, userId: string): Promise<Org[]> {
   const { rows } = await db.query(
     `SELECT o.id, o.name, o.slug, m.role FROM organizations o
@@ -61,11 +66,11 @@ export async function upsertOrgMember(db: Db, orgId: string, userId: string, rol
 
 export async function listOrgMembers(db: Db, orgId: string) {
   const { rows } = await db.query(
-    `SELECT u.id, u.email, u.display_name, m.role FROM org_members m
+    `SELECT u.id, u.email, u.display_name, u.status, m.role FROM org_members m
        JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY u.display_name`,
     [orgId],
   );
-  return rows.map((r) => ({ id: r.id, email: r.email, displayName: r.display_name, role: r.role }));
+  return rows.map((r) => ({ id: r.id, email: r.email, displayName: r.display_name, status: r.status, role: r.role }));
 }
 
 export async function createTeam(db: Db, orgId: string, name: string, creatorId: string): Promise<Team> {

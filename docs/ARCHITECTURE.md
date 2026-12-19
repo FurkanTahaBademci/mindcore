@@ -69,6 +69,10 @@ Memory: org_id, owner_user_id, project_id?, team_id?, scope
 - Silme: yalnızca kaydın sahibi (yumuşak silme, `deleted_at`).
 - Projeler org'a aittir; org üyeleri projeyi görür, ama içindeki kişisel kayıtları göremez.
 - Kimlik doğrulama: cihaz/eklenti başına `mc_…` API anahtarı; DB'de yalnızca SHA-256 özeti.
+  Web paneli `mc_session` oturum çereziyle çalışır (HttpOnly, SameSite=Strict, 30 gün kayan;
+  çerezle gelen GET dışı isteklerde `x-requested-with: mindcore-web` zorunlu). Ayrıntılar: `docs/WEB-API.md`.
+- Hesap durumu: `invited | active | suspended`; askıdaki hesap her yoldan (çerez, anahtar, MCP) `403` alır.
+  Platform yöneticisi (`users.is_admin`) org rollerinden bağımsızdır; en az bir etkin admin korunur.
 
 ## 4. Veri akışları
 
@@ -107,6 +111,13 @@ sorusu bu tablodan ölçülecektir.
 | POST | `/v1/context` | Token bütçeli bağlam |
 | GET | `/v1/stats/retrieval` | Ölçüm özeti |
 | POST | `/mcp` | MCP Streamable HTTP (durumsuz) |
+| POST | `/v1/auth/login` | E-posta + şifre ile giriş, oturum çerezi (kimliksiz, hız sınırlı) |
+| POST | `/v1/auth/logout`, `/v1/auth/password` | Çıkış / şifre değiştir (diğer oturumlar kapanır) |
+| GET/POST | `/v1/auth/invitations/:token[/accept]` | Davet / sıfırlama bağlantısı (kimliksiz, tek kullanımlık) |
+| GET | `/v1/admin/stats`, `/v1/admin/users` | Platform yönetimi (`isAdmin`) |
+| PATCH | `/v1/admin/users/:id` | Durum (askıya al), admin bayrağı, ad |
+| GET/POST/DELETE | `/v1/admin/invitations` | Davet oluştur / listele / geri al |
+| POST | `/v1/admin/users/:id/reset-link` | Şifre sıfırlama bağlantısı (24 saat) |
 
 **MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`.
 
@@ -190,7 +201,11 @@ Arama ve bağlam istekleri `mode` alır: `hybrid` (varsayılan), `keyword`, `sem
   aramasında yine bulunur). Uzun kayıtlar için özetleme planlanıyor.
 - Vektörler kayıt metninden türetilir; kayıt silinince (yumuşak silme) arama dışında kalır, kalıcı
   silmede `ON DELETE CASCADE` ile silinir.
-- Üye ekleme yalnızca kayıtlı kullanıcılar için; kullanıcılar şimdilik `admin` CLI ile açılır.
+- Üye ekleme yalnızca kayıtlı kullanıcılar için. Yeni kullanıcılar yalnızca davetle gelir (panel veya
+  `admin invite-link`); e-posta gönderimi yok, bağlantıyı admin elle iletir.
+- Giriş hız sınırı (IP + e-posta, 15 dakikada 10 başarısız deneme) bellek içidir ve **süreç başınadır**:
+  yeniden başlatmada sıfırlanır, birden çok API örneğinde örnek başına uygulanır. Ters vekil arkasında
+  gerçek IP için `TRUST_PROXY=true` gerekir.
 - Kayıt kancası araç çağrılarını ve dosya değişikliklerini henüz göndermez.
 - `retrieval_logs.project_tokens` yalnızca kayıt içeriklerini sayar; bağlamdaki kayıt başlıkları
   (tür, tarih, id) sayılmaz. Küçük projelerde gönderilen bağlam bu tabandan büyük çıkabilir.

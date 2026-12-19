@@ -38,3 +38,10 @@ export class Conflict extends AppError {
     super(409, "conflict", message);
   }
 }
+
+/** Askıya alınmış hesap: hiçbir yoldan (çerez, API anahtarı, MCP) erişemez. */
+export class AccountSuspended extends AppError {
+  constructor(message = "Hesabınız askıya alınmış") {
+    super(403, "account_suspended", message);
+  }
+}

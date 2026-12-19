@@ -1,12 +1,22 @@
-import type { FastifyRequest } from "fastify";
-import { Unauthorized, type AccessContext } from "@mindcore/core";
-import { findUserByApiKeyHash, loadAccessContext, type User } from "@mindcore/db";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { AccountSuspended, AppError, Unauthorized, type AccessContext } from "@mindcore/core";
+import { findUserByApiKeyHash, findWebSession, loadAccessContext, touchWebSession, type User } from "@mindcore/db";
 import { hashApiKey } from "./lib/api-keys.ts";
+import {
+  hashToken,
+  readCookie,
+  SESSION_COOKIE,
+  SESSION_TOUCH_MS,
+  SESSION_TTL_MS,
+  sessionCookie,
+} from "./lib/session-cookie.ts";
 import type { Deps } from "./deps.ts";
 
 export interface AuthInfo {
   user: User;
   access: AccessContext;
+  /** Çerezle gelindiyse web oturumunun id'si; API anahtarında yok. */
+  sessionId?: string;
 }
 
 declare module "fastify" {
@@ -15,14 +25,46 @@ declare module "fastify" {
   }
 }
 
-/** "Authorization: Bearer mc_…" başlığını doğrular ve isteğe yetki bağlamını ekler. */
+/** Çerezle yapılan durum değiştiren isteklerde aranan başlık (CSRF koruması). */
+export const CSRF_HEADER = "x-requested-with";
+export const CSRF_VALUE = "mindcore-web";
+
+/**
+ * İki yoldan kimlik doğrular:
+ *  - "Authorization: Bearer mc_…" (eklentiler, MCP, betikler) — başlık varsa yalnızca bu denenir;
+ *  - mc_session çerezi (web paneli) — GET/HEAD dışındaki isteklerde CSRF başlığı zorunlu.
+ * Askıdaki kullanıcı her iki yolda da 403 account_suspended alır.
+ */
 export function authHook(deps: Deps) {
-  return async (req: FastifyRequest) => {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
     const header = req.headers.authorization;
-    const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
-    if (!token) throw new Unauthorized("Authorization: Bearer <api-anahtarı> gerekli");
-    const user = await findUserByApiKeyHash(deps.db, hashApiKey(token));
-    if (!user) throw new Unauthorized("Geçersiz veya iptal edilmiş API anahtarı");
-    req.auth = { user, access: await loadAccessContext(deps.db, user.id) };
+    let user: User | null;
+    let sessionId: string | undefined;
+
+    if (header !== undefined) {
+      const token = header.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      if (!token) throw new Unauthorized("Authorization: Bearer <api-anahtarı> gerekli");
+      user = await findUserByApiKeyHash(deps.db, hashApiKey(token));
+      if (!user) throw new Unauthorized("Geçersiz veya iptal edilmiş API anahtarı");
+    } else {
+      const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+      if (!token) throw new Unauthorized("Oturum açın veya Authorization: Bearer <api-anahtarı> gönderin");
+      const session = await findWebSession(deps.db, hashToken(token));
+      if (!session) throw new Unauthorized("Oturum geçersiz veya süresi dolmuş");
+      if (req.method !== "GET" && req.method !== "HEAD" && req.headers[CSRF_HEADER] !== CSRF_VALUE) {
+        throw new AppError(403, "csrf", `Çerezle yapılan isteklerde '${CSRF_HEADER}: ${CSRF_VALUE}' başlığı gerekli`);
+      }
+      user = session.user;
+      sessionId = session.sessionId;
+      // Kayan süre: her istekte değil, aralıklarla yazılır.
+      if (user.status === "active" && Date.now() - session.lastSeenAt.getTime() > SESSION_TOUCH_MS) {
+        await touchWebSession(deps.db, session.sessionId, SESSION_TTL_MS);
+        reply.header("set-cookie", sessionCookie(token, deps.config.sessionCookieSecure));
+      }
+    }
+
+    if (user.status === "suspended") throw new AccountSuspended();
+    if (user.status !== "active") throw new Unauthorized("Hesap henüz etkinleştirilmemiş");
+    req.auth = { user, access: await loadAccessContext(deps.db, user.id), sessionId };
   };
 }

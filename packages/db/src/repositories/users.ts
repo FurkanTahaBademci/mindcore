@@ -1,29 +1,38 @@
-
 import type { AccessContext, OrgRole, TeamRole } from "@mindcore/core";
 import type { Db } from "../pool.ts";
 
+export type UserStatus = "invited" | "active" | "suspended";
+
+/** Dışarıya verilen kullanıcı nesnesi. password_hash asla buraya girmez. */
 export interface User {
   id: string;
   email: string;
   displayName: string;
+  status: UserStatus;
+  isAdmin: boolean;
   createdAt: Date;
+  lastLoginAt: Date | null;
 }
 
-const mapUser = (r: any): User => ({
+export const mapUser = (r: any): User => ({
   id: r.id,
   email: r.email,
   displayName: r.display_name,
+  status: r.status,
+  isAdmin: r.is_admin,
   createdAt: r.created_at,
+  lastLoginAt: r.last_login_at ?? null,
 });
 
 export async function createUser(
   db: Db,
   email: string,
   displayName: string,
+  opts: { status?: UserStatus; isAdmin?: boolean } = {},
 ): Promise<User> {
   const { rows } = await db.query(
-    "INSERT INTO users(email, display_name) VALUES ($1, $2) RETURNING *",
-    [email, displayName],
+    "INSERT INTO users(email, display_name, status, is_admin) VALUES ($1, $2, $3, $4) RETURNING *",
+    [email, displayName, opts.status ?? "active", opts.isAdmin ?? false],
   );
   return mapUser(rows[0]);
 }
@@ -37,6 +46,90 @@ export async function findUserByEmail(
     [email],
   );
   return rows[0] ? mapUser(rows[0]) : null;
+}
+
+export async function findUserById(db: Db, id: string): Promise<User | null> {
+  const { rows } = await db.query("SELECT * FROM users WHERE id = $1", [id]);
+  return rows[0] ? mapUser(rows[0]) : null;
+}
+
+/** Giriş ve şifre değişikliği için: kullanıcı + şifre özeti (yalnızca servis katmanında kullanılır). */
+export async function findUserCredentials(
+  db: Db,
+  by: { email: string } | { id: string },
+): Promise<{ user: User; passwordHash: string | null } | null> {
+  const { rows } =
+    "email" in by
+      ? await db.query("SELECT * FROM users WHERE email = $1", [by.email])
+      : await db.query("SELECT * FROM users WHERE id = $1", [by.id]);
+  return rows[0] ? { user: mapUser(rows[0]), passwordHash: rows[0].password_hash ?? null } : null;
+}
+
+export async function setUserPassword(db: Db, userId: string, passwordHash: string): Promise<void> {
+  await db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [userId, passwordHash]);
+}
+
+export async function touchUserLogin(db: Db, userId: string): Promise<User> {
+  const { rows } = await db.query("UPDATE users SET last_login_at = now() WHERE id = $1 RETURNING *", [userId]);
+  return mapUser(rows[0]);
+}
+
+/** Verilen alanları günceller (undefined olanlar değişmez). */
+export async function updateUser(
+  db: Db,
+  userId: string,
+  patch: { displayName?: string; status?: UserStatus; isAdmin?: boolean },
+): Promise<User | null> {
+  const { rows } = await db.query(
+    `UPDATE users SET
+       display_name = COALESCE($2, display_name),
+       status       = COALESCE($3, status),
+       is_admin     = COALESCE($4, is_admin)
+     WHERE id = $1 RETURNING *`,
+    [userId, patch.displayName ?? null, patch.status ?? null, patch.isAdmin ?? null],
+  );
+  return rows[0] ? mapUser(rows[0]) : null;
+}
+
+/** Etkin (askıda olmayan, daveti kabul etmiş) platform yöneticisi sayısı. */
+export async function countActiveAdmins(db: Db): Promise<number> {
+  const { rows } = await db.query("SELECT count(*)::int AS n FROM users WHERE is_admin AND status = 'active'");
+  return rows[0].n;
+}
+
+/** Yönetim paneli listesi: kullanıcı + etkin anahtar ve hafıza sayısı. */
+export async function listUsersWithCounts(db: Db) {
+  const { rows } = await db.query(
+    `SELECT u.*,
+       (SELECT count(*)::int FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS api_key_count,
+       (SELECT count(*)::int FROM memories m WHERE m.owner_user_id = u.id AND m.deleted_at IS NULL) AS memory_count
+     FROM users u ORDER BY u.created_at`,
+  );
+  return rows.map((r) => ({ ...mapUser(r), apiKeyCount: r.api_key_count as number, memoryCount: r.memory_count as number }));
+}
+
+/** Platform geneli sayılar (yönetim paneli). */
+export async function platformStats(db: Db) {
+  const { rows } = await db.query(
+    `SELECT
+       (SELECT count(*)::int FROM users) AS total,
+       (SELECT count(*)::int FROM users WHERE status = 'active') AS active,
+       (SELECT count(*)::int FROM users WHERE status = 'invited') AS invited,
+       (SELECT count(*)::int FROM users WHERE status = 'suspended') AS suspended,
+       (SELECT count(*)::int FROM users WHERE is_admin) AS admins,
+       (SELECT count(*)::int FROM organizations) AS orgs,
+       (SELECT count(*)::int FROM projects) AS projects,
+       (SELECT count(*)::int FROM memories WHERE deleted_at IS NULL) AS memories,
+       (SELECT count(*)::int FROM api_keys WHERE revoked_at IS NULL) AS api_keys`,
+  );
+  const r = rows[0];
+  return {
+    users: { total: r.total, active: r.active, invited: r.invited, suspended: r.suspended, admins: r.admins },
+    orgs: r.orgs,
+    projects: r.projects,
+    memories: r.memories,
+    apiKeys: r.api_keys,
+  };
 }
 
 export async function insertApiKey(
@@ -61,17 +154,16 @@ export async function findUserByApiKeyHash(
   keyHash: string,
 ): Promise<User | null> {
   const { rows } = await db.query(
-    `UPDATE api_keys
-     SET last_used_at = now()
-     WHERE key_hash = $1 AND revoked_at IS NULL
-     RETURNING (
-       SELECT row_to_json(u)
-       FROM users u
-       WHERE u.id = api_keys.user_id
-     ) AS user`,
+    `WITH k AS (
+       UPDATE api_keys
+       SET last_used_at = now()
+       WHERE key_hash = $1 AND revoked_at IS NULL
+       RETURNING user_id
+     )
+     SELECT u.* FROM users u JOIN k ON k.user_id = u.id`,
     [keyHash],
   );
-  return rows[0]?.user ? mapUser(rows[0].user) : null;
+  return rows[0] ? mapUser(rows[0]) : null;
 }
 
 /** API anahtarını iptal eder. */

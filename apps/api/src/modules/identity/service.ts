@@ -12,8 +12,15 @@ import {
   type CreateTeamInput,
 } from "@mindcore/core";
 import * as repo from "@mindcore/db";
+import type { Db } from "@mindcore/db";
 import { generateApiKey } from "../../lib/api-keys.ts";
 import type { Deps } from "../../deps.ts";
+
+/** Kullanıcıya kişisel çalışma alanı açar (CLI create-user ve davet kabulü aynı kuralı kullanır). */
+export function createPersonalOrg(db: Db, user: repo.User) {
+  const base = user.email.split("@")[0]!.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  return repo.createOrg(db, user.id, `${user.displayName} (kişisel)`, `${base}-${user.id.slice(0, 6)}`);
+}
 
 export function identityService({ db }: Deps) {
   return {

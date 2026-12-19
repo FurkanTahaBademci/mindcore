@@ -1,0 +1,11 @@
+{
+  "name": "mindcore",
+  "owner": { "name": "MINDCORE" },
+  "plugins": [
+    {
+      "name": "mindcore",
+      "source": "./plugins/claude-code",
+      "description": "MINDCORE ortak hafıza: oturumları (izinle) kaydeder ve MCP üzerinden geçmiş bağlamı getirir."
+    }
+  ]
+}

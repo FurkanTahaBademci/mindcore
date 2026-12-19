@@ -119,3 +119,42 @@ export const ContextInput = SearchInput.extend({
   tokenBudget: z.number().int().min(100).max(32_000).optional(),
 });
 export type ContextInput = z.infer<typeof ContextInput>;
+
+// Web paneli kimliği ve yönetimi ------------------------------------------
+
+/** Şifre kuralı: en az 10 karakter (üst sınır scrypt'e aşırı yük bindirmemek için). */
+export const Password = z.string().min(10, "Şifre en az 10 karakter olmalı").max(256);
+
+export const LoginInput = z.object({
+  email: z.email(),
+  // Girişte kural uygulanmaz: eski/kısa şifre de "geçersiz kimlik" olarak döner.
+  password: z.string().min(1).max(256),
+});
+export type LoginInput = z.infer<typeof LoginInput>;
+
+export const AcceptInvitationInput = z.object({
+  displayName: z.string().trim().min(1).max(120).optional(),
+  password: Password,
+});
+export type AcceptInvitationInput = z.infer<typeof AcceptInvitationInput>;
+
+export const ChangePasswordInput = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: Password,
+});
+export type ChangePasswordInput = z.infer<typeof ChangePasswordInput>;
+
+export const AdminUpdateUserInput = z.object({
+  status: z.enum(["active", "suspended"]).optional(),
+  isAdmin: z.boolean().optional(),
+  displayName: z.string().trim().min(1).max(120).optional(),
+});
+export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserInput>;
+
+export const CreateInvitationInput = z.object({
+  email: z.email(),
+  displayName: z.string().trim().min(1).max(120).optional(),
+  isAdmin: z.boolean().optional(),
+  orgId: z.uuid().optional(),
+});
+export type CreateInvitationInput = z.infer<typeof CreateInvitationInput>;

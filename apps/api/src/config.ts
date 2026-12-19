@@ -17,6 +17,12 @@ export interface Config {
   databaseUrl: string;
   defaultTokenBudget: number;
   embedding: EmbeddingConfig;
+  /** Davet/sıfırlama bağlantılarının kökü (sondaki '/' olmadan). */
+  publicUrl: string;
+  /** mc_session çerezine Secure bayrağı eklenir (yalnızca yerel geliştirmede false). */
+  sessionCookieSecure: boolean;
+  /** Ters vekil (Caddy) arkasında X-Forwarded-For'a güvenilir; hız sınırı gerçek IP ile çalışır. */
+  trustProxy: boolean;
 }
 
 const DEFAULT_MODELS = {
@@ -24,6 +30,12 @@ const DEFAULT_MODELS = {
   openai: "text-embedding-3-small",
   none: "",
 } as const;
+
+const bool = (v: string | undefined, fallback: boolean) =>
+  v === undefined || v === "" ? fallback : ["1", "true", "yes", "on"].includes(v.toLowerCase());
+
+/** PUBLIC_URL'yi okur (CLI de kullanır). */
+export const publicUrlFromEnv = (env = process.env) => (env.PUBLIC_URL || "http://localhost:5173").replace(/\/+$/, "");
 
 const num = (v: string | undefined) => (v === undefined || v === "" ? undefined : Number(v));
 
@@ -50,5 +62,8 @@ export function loadConfig(env = process.env): Config {
       worker: env.EMBEDDING_WORKER !== "off",
       cacheDir: env.EMBEDDING_CACHE_DIR,
     },
+    publicUrl: publicUrlFromEnv(env),
+    sessionCookieSecure: bool(env.SESSION_COOKIE_SECURE, true),
+    trustProxy: bool(env.TRUST_PROXY, false),
   };
 }

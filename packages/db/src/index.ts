@@ -6,3 +6,5 @@ export * from "./repositories/projects.ts";
 export * from "./repositories/memories.ts";
 export * from "./repositories/retrieval-logs.ts";
 export * from "./repositories/embeddings.ts";
+export * from "./repositories/web-sessions.ts";
+export * from "./repositories/invitations.ts";
