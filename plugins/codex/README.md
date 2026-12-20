@@ -3,7 +3,7 @@
 | Özellik | Durum |
 |---|---|
 | Hafızayı okuma (MCP: `get_context`, `search_memory`, `get_memory`, `list_projects`) | Var — uzak Streamable HTTP + OAuth, köprü gerekmez |
-| Açık kayıt (MCP: `save_memory`) | Var |
+| Açık kayıt (MCP: `save_memory`, `create_project`) | Var |
 | Otomatik kayıt | Var — `mcp_tool` kancaları (`UserPromptSubmit`, `Stop`) → `capture_messages`; proje başına açılır |
 | Kod grafiği (MCP: `code_graph_status`, `code_search`, `code_explain`, `code_path`, `code_impact`, `code_read`, `code_grep`, `prepare_graph_upload`) | Var — grafik `mindcore graph push` ya da `prepare_graph_upload` + `curl` ile yüklenir; bkz. [Kod grafiği](../README.md#kod-grafiği) |
 

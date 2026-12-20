@@ -12,7 +12,7 @@ orada tutulur. Aşağıdaki kurallara uy:
 **Bağlamı getir (`get_context`)**
 - Yeni bir göreve başlamadan önce, görevi birkaç kelimeyle özetleyen bir `query` ile
   `get_context` çağır. Projenin kimliğini biliyorsan `projectId` ver (bilmiyorsan
-  `list_projects` ile bul).
+  `list_projects` ile bul; hedef proje yoksa ve kullanıcı istiyorsa `create_project` ile oluştur).
 - Kullanıcı "daha önce ne karar vermiştik", "bunu neden böyle yaptık" gibi geçmişe dair
   bir şey sorduğunda tahmin etme; önce `get_context` ya da `search_memory` çağır.
 - Bir kaydın tamamı gerektiğinde `get_memory` ile `id` üzerinden getir.

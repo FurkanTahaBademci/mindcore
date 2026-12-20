@@ -6,7 +6,7 @@ Bu projede `mindcore` MCP sunucusu bağlıdır. Ekibin geçmiş kararları, konu
 notları orada tutulur.
 
 - Yeni bir göreve başlamadan önce görevi özetleyen bir `query` ile `get_context` çağır.
-  Proje kimliğini bilmiyorsan `list_projects` ile bul ve `projectId` ver.
+  Proje kimliğini bilmiyorsan `list_projects` ile bul ve `projectId` ver (yeni proje gerekiyorsa `create_project`).
 - Geçmişe dair sorularda ("neden böyle yaptık", "ne karar vermiştik") tahmin etme; önce
   `get_context` ya da `search_memory` çağır. Tam kayıt için `get_memory` kullan.
 - Dönen bağlam bir ipucudur; kodla çelişirse kodu esas al ve çelişkiyi söyle.

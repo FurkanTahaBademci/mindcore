@@ -37,6 +37,11 @@ export async function getProject(db: Db, id: string): Promise<Project | null> {
   return rows[0] ? map(rows[0]) : null;
 }
 
+export async function findProjectBySlug(db: Db, orgId: string, slug: string): Promise<Project | null> {
+  const { rows } = await db.query("SELECT * FROM projects WHERE org_id = $1 AND slug = $2", [orgId, slug]);
+  return rows[0] ? map(rows[0]) : null;
+}
+
 export async function listProjects(db: Db, orgIds: string[]): Promise<Project[]> {
   const { rows } = await db.query(
     "SELECT * FROM projects WHERE org_id = ANY($1::uuid[]) ORDER BY created_at DESC",

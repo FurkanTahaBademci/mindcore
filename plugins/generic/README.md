@@ -37,6 +37,7 @@ Eski HTTP+SSE taşıması desteklenmez; istemcide "Streamable HTTP" / "http" tü
 | `get_memory` | Bir kaydın tam içeriği |
 | `save_memory` | Karar, not veya kod parçasını açıkça kaydeder |
 | `list_projects` | Erişilebilen organizasyon ve projeler |
+| `create_project` | Yeni bir proje oluşturur (`slug` verilmezse `name`'den üretilir) |
 | `capture_messages` | Konuşma mesajlarını toplu kaydeder; ajan için değil, platform kancaları için |
 
 ## Talimat parçası

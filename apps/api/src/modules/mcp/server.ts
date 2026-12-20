@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { BadRequest, EMPTY_CONTEXT, MemoryKind, Scope, SearchMode, type AccessContext } from "@mindcore/core";
+import { BadRequest, EMPTY_CONTEXT, MemoryKind, Scope, SearchMode, Slug, slugify, type AccessContext } from "@mindcore/core";
 import { CaptureMessagesInput, CaptureMessagesOutput, captureMessages } from "./capture.ts";
 import { registerCodeTools } from "./code-tools.ts";
 import type { Deps } from "../../deps.ts";
@@ -21,6 +21,7 @@ const INSTRUCTIONS = [
   "- Use search_memory for broader lookups and get_memory for the full text of an id.",
   "- Call save_memory when a durable decision is made or the user asks to remember something; " +
     "write a short title and self-contained content (what and why). Do not save secrets.",
+  "- Use list_projects to discover accessible projects and create_project when the user asks to create a new project.",
 ].join("\n");
 
 /**
@@ -225,6 +226,40 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async () => json(await projects.list(ctx)),
+  );
+
+  server.registerTool(
+    "create_project",
+    {
+      title: "Proje oluştur",
+      description:
+        "Yeni bir MINDCORE projesi oluşturur. Kullanıcı yeni proje açılmasını istediğinde veya hedef proje " +
+        "list_projects çıktısında yoksa kullanın. slug verilmezse name alanından otomatik üretilir " +
+        "(Türkçe karakterler sadeleştirilir). Birden fazla organizasyonunuz varsa orgId belirtin.",
+      inputSchema: {
+        name: z.string().trim().min(1).max(120).describe("Proje adı (ör. Python openCV)"),
+        slug: Slug.optional().describe("Kısa ad: küçük harf, rakam ve '-' (ör. python-opencv). Verilmezse name'den üretilir."),
+        orgId: z.uuid().optional().describe("Organizasyon id'si (tek organizasyon varsa gerekmez)"),
+        teamId: z.uuid().optional().describe("İsteğe bağlı ekip id'si"),
+        repoUrl: z.string().trim().max(500).optional().describe("İsteğe bağlı git depo adresi"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ name, slug, orgId, teamId, repoUrl }) => {
+      const resolvedSlug = slug ?? slugify(name);
+      if (!Slug.safeParse(resolvedSlug).success) {
+        throw new BadRequest("Geçerli bir slug üretilemedi; slug parametresini belirtin (en az 2 karakter, küçük harf, rakam ve '-')");
+      }
+      const project = await projects.create(ctx, {
+        orgId: defaultOrg(ctx, orgId),
+        name,
+        slug: resolvedSlug,
+        ...(teamId ? { teamId } : {}),
+        ...(repoUrl ? { repoUrl } : {}),
+      });
+      visible = null;
+      return json(project);
+    },
   );
 
   registerCodeTools(server, deps, ctx); // kod grafiği araçları (docs/CODE-GRAPH.md)

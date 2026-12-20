@@ -394,7 +394,7 @@ describe("MCP", () => {
       "capture_messages",
       // kod grafiği (mcp/code-tools.ts)
       "code_explain", "code_graph_status", "code_grep", "code_impact", "code_path", "code_read", "code_search",
-      "get_context", "get_memory", "list_projects", "prepare_graph_upload", "save_memory", "search_memory",
+      "create_project", "get_context", "get_memory", "list_projects", "prepare_graph_upload", "save_memory", "search_memory",
     ]);
 
     const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector" } });
@@ -504,6 +504,76 @@ describe("bağlam kalitesi", () => {
       arguments: { kind: "message", title: "x", content: "y" },
     });
     assert.equal(badKind.result.isError, true);
+  });
+
+  test("create_project: otomatik slug, Türkçe sadeleştirme, çakışma, yetki ve OAuth belirteci", async () => {
+    // Ayşe'nin tek org'u var → orgId ve slug vermeden proje açabilir ("Python openCV" → "python-opencv")
+    const created = await mcp("ayse", "tools/call", {
+      name: "create_project",
+      arguments: { name: "Python openCV" },
+    });
+    assert.ok(!created.result.isError, JSON.stringify(created));
+    const proj = JSON.parse(created.result.content[0].text) as { id: string; orgId: string; name: string; slug: string };
+    assert.equal(proj.name, "Python openCV");
+    assert.equal(proj.slug, "python-opencv");
+    assert.equal(proj.orgId, ids.org);
+
+    // Aynı slug ikinci kez → hata (isError: true, anlaşılır mesaj)
+    const dup = await mcp("ayse", "tools/call", {
+      name: "create_project",
+      arguments: { name: "Python openCV" },
+    });
+    assert.equal(dup.result.isError, true);
+    assert.match(dup.result.content[0].text, /python-opencv/);
+
+    // Geçersiz otomatik slug → açıkça slug istenir
+    const badSlug = await mcp("ayse", "tools/call", {
+      name: "create_project",
+      arguments: { name: "!!!" },
+    });
+    assert.equal(badSlug.result.isError, true);
+
+    // Org üyesi olmayan Mehmet başka org'a proje açamaz
+    const denied = await mcp("mehmet", "tools/call", {
+      name: "create_project",
+      arguments: { name: "İzinsiz", orgId: ids.org },
+    });
+    assert.equal(denied.result.isError, true);
+
+    // Birden fazla org'u olan kullanıcı orgId vermeden açamaz
+    const aliOrg2 = await call("ali", "POST", "/v1/orgs", { name: "İkinci Org", slug: "ikinci-org" });
+    assert.equal(aliOrg2.status, 201);
+    const needOrg = await mcp("ali", "tools/call", {
+      name: "create_project",
+      arguments: { name: "Belirsiz Proje" },
+    });
+    assert.equal(needOrg.result.isError, true);
+    assert.match(needOrg.result.content[0].text, /orgId/);
+
+    // OAuth belirteci (mco_) ile de Türkçe adlı proje açılabilir (Claude Code, Codex, Antigravity, Cursor)
+    const client = await createOAuthClient(db, { clientId: "mcc_proje", name: "Codex", redirectUris: ["http://127.0.0.1:2/cb"] });
+    const grant = await upsertOAuthGrant(db, { userId: ids.ayse!, clientId: client.clientId, scope: "mcp", resource: "http://panel.test/mcp" });
+    const access = generateSecret(OAUTH_ACCESS_PREFIX);
+    await insertOAuthToken(db, { tokenHash: access.hash, grantId: grant.id, kind: "access", resource: "http://panel.test/mcp", ttlMs: 60_000 });
+    const oauthRes = await app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: {
+        authorization: `Bearer ${access.token}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      payload: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "create_project", arguments: { name: "Görüntü İşleme Çalışması" } },
+      },
+    });
+    assert.equal(oauthRes.statusCode, 200, oauthRes.body);
+    const oauthParsed = JSON.parse(oauthRes.body).result;
+    assert.ok(!oauthParsed.isError, oauthRes.body);
+    assert.equal(JSON.parse(oauthParsed.content[0].text).slug, "goruntu-isleme-calismasi");
   });
 });
 

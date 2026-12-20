@@ -34,11 +34,25 @@ export type OrgRole = z.infer<typeof OrgRole>;
 export const TeamRole = z.enum(["maintainer", "member"]);
 export type TeamRole = z.infer<typeof TeamRole>;
 
-const Slug = z
+export const Slug = z
   .string()
   .min(2)
   .max(64)
   .regex(/^[a-z0-9][a-z0-9-]*$/, "küçük harf, rakam ve '-' kullanılabilir");
+
+/** Türkçe karakterleri sadeleştirip proje/org kısa adı üretir. */
+export function slugify(input: string): string {
+  const map: Record<string, string> = { ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u", â: "a", î: "i", û: "u" };
+  return input
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[çğıöşüâîû]/g, (c) => map[c] ?? c)
+    .normalize("NFKD")
+    .replace(/[^\w\s-]/g, "")
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
 
 /**
  * E-posta: RFC 5321 üst sınırı 254. Uzunluk biçim denetiminden önce kontrol edilir (pipe),
