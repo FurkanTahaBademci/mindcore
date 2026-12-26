@@ -36,6 +36,14 @@ test("tekrar kurulum bloğu çoğaltmaz, argümanları günceller", () => {
   assert.ok(twice.includes("--quiet --build"));
 });
 
+test("proje ve CLI yolu kancaya güvenli yazılır", () => {
+  const b = hookBlock(["--build", "--project", "a'; rm -rf x"], "C:\\Kod Klasörü\\mindcore.mjs");
+  assert.ok(b.includes(`--build --project 'a'\\''; rm -rf x'`), b);
+  assert.ok(b.includes("elif [ -f 'C:/Kod Klasörü/mindcore.mjs' ]"), b);
+  assert.ok(hookBlock(["--project", "mindcore"]).includes("--quiet --project mindcore >"));
+  assert.ok(!hookBlock().includes("elif"));
+});
+
 test("kaldırma: yalnız blok gider; geriye bir şey kalmazsa null", () => {
   const existing = "#!/bin/sh\necho a\n";
   assert.equal(removeHookBlock(addHookBlock(existing)), existing);

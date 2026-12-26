@@ -4,7 +4,7 @@
  * tek dosyalık dist/mindcore.mjs üretir.
  */
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Session } from "./api.ts";
 import { credentialsPath, readCredentials, removeServer, resolveServerUrl, setServer, writeCredentials } from "./credentials.ts";
@@ -42,7 +42,8 @@ Kullanım:
       --build                           Önce graphify ile grafiği üret/güncelle
       --no-source                       Yalnız grafiği gönder (kaynak kod gönderilmez)
       --quiet                           Yalnız hataları yaz, soru sorma
-  mindcore graph hook install [--build] git post-commit kancası kur (arka planda push)
+  mindcore graph hook install [--build] [--project <slug|id>]
+                                        git post-commit kancası kur (arka planda push)
   mindcore graph hook uninstall         Kancayı kaldır (diğer kanca içeriği korunur)
 
 Ortak seçenekler:
@@ -141,13 +142,18 @@ async function projects(ctx: Ctx) {
   process.stdout.write(`${describeProjects(list)}\n`);
 }
 
-function hookCommand(action: string | undefined, dir: string, build: boolean) {
+function hookCommand(action: string | undefined, dir: string, build: boolean, project?: string) {
   if (!gitAvailable()) throw new CliError("git bulunamadı.");
   const repo = repoInfo(dir);
   if (!repo) throw new CliError("Bu klasör bir git deposu değil.");
   const hookPath = join(repo.hooksDir, "post-commit");
   if (action === "install") {
-    const r = installHook(hookPath, build ? ["--build"] : []);
+    const script = process.argv[1];
+    const r = installHook(
+      hookPath,
+      [...(build ? ["--build"] : []), ...(project ? ["--project", project] : [])],
+      script?.endsWith(".mjs") ? resolve(script) : undefined,
+    );
     process.stdout.write(
       `${r === "updated" ? "Kanca güncellendi" : "Kanca kuruldu"}: ${hookPath}\n` +
         "Her commit'ten sonra kod grafiği arka planda yüklenir; günlük: .git/mindcore-push.log\n",
@@ -218,7 +224,7 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (sub === "hook") {
-        hookCommand(action, values.dir, values.build);
+        hookCommand(action, values.dir, values.build, values.project);
         return 0;
       }
       throw new CliError("Kullanım: mindcore graph push | mindcore graph hook install|uninstall");

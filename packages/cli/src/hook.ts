@@ -10,15 +10,27 @@ export const HOOK_BEGIN = "# >>> mindcore graph push >>>";
 export const HOOK_END = "# <<< mindcore graph push <<<";
 const SHEBANG = "#!/bin/sh";
 
-/** Kanca bloğu: mindcore yoksa sessizce atlar; çıktı .git/mindcore-push.log'a gider. */
-export function hookBlock(extraArgs: string[] = []): string {
-  const args = ["graph", "push", "--quiet", ...extraArgs].join(" ");
+/** sh için tek tırnaklı, güvenli metin. */
+const shQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Kanca bloğu; çıktı .git/mindcore-push.log'a gider. `mindcore` komutu kurulu değilse kancayı kuran
+ * dosya (`cliPath`, ör. indirilen mindcore.mjs) node ile çalıştırılır; o da yoksa sessizce atlar.
+ */
+export function hookBlock(extraArgs: string[] = [], cliPath?: string): string {
+  const args = ["graph", "push", "--quiet", ...extraArgs]
+    .map((a) => (/^[\w.\-]+$/.test(a) ? a : shQuote(a)))
+    .join(" ");
+  const run = (cmd: string) =>
+    `  ( ${cmd} ${args} >"$(git rev-parse --git-dir)/mindcore-push.log" 2>&1 & ) >/dev/null 2>&1 || true`;
+  const file = cliPath && shQuote(cliPath.replace(/\\/g, "/"));
   return [
     HOOK_BEGIN,
     "# MINDCORE kod grafiği: commit'ten sonra arka planda yükler, commit'i asla bozmaz.",
     "# Kaldırmak için: mindcore graph hook uninstall",
     `if command -v mindcore >/dev/null 2>&1; then`,
-    `  ( mindcore ${args} >"$(git rev-parse --git-dir)/mindcore-push.log" 2>&1 & ) >/dev/null 2>&1 || true`,
+    run("mindcore"),
+    ...(file ? [`elif [ -f ${file} ] && command -v node >/dev/null 2>&1; then`, run(`node ${file}`)] : []),
     "fi",
     HOOK_END,
   ].join("\n");
@@ -70,11 +82,11 @@ export function removeHookBlock(existing: string): string | null {
 
 export type HookResult = "installed" | "updated" | "removed" | "not-installed" | "kept-other";
 
-export function installHook(hookPath: string, extraArgs: string[] = []): HookResult {
+export function installHook(hookPath: string, extraArgs: string[] = [], cliPath?: string): HookResult {
   const existing = existsSync(hookPath) ? readFileSync(hookPath, "utf8") : null;
   const had = hasHookBlock(existing);
   mkdirSync(dirname(hookPath), { recursive: true });
-  writeFileSync(hookPath, addHookBlock(existing, hookBlock(extraArgs)));
+  writeFileSync(hookPath, addHookBlock(existing, hookBlock(extraArgs, cliPath)));
   try {
     chmodSync(hookPath, 0o755);
   } catch {

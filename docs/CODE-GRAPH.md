@@ -117,7 +117,9 @@ değil" çerçevesini kullanır.
   bulur (`--build` ile önce `graphify update .` / `graphify extract . --code-only` çalıştırır),
   gzip'ler, `git archive` ile kaynak arşivini üretir, ikisini yükleme adresine gönderir, işlem
   bitene kadar durumu gösterir. `--no-source` yalnız grafiği gönderir.
-- `mindcore graph hook install`: git `post-commit` kancası (arka planda, hata yutar).
+- `mindcore graph hook install [--build] [--project <slug|id>]`: git `post-commit` kancası (arka planda, hata
+  yutar). Aynı depo birden çok projeye bağlıysa `--project` verin; `mindcore` komutu kurulu değilse kancayı
+  kuran dosya kullanılır.
 - `mindcore logout`, `mindcore whoami`.
 
 Proje, `--project` yoksa depo klasörünün adıyla eşleşen proje ya da etkileşimli seçimle bulunur.

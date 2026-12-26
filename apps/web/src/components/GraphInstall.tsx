@@ -72,7 +72,7 @@ export function GraphInstall({ projectSlug }: { projectSlug?: string }) {
               <p>
                 İsteğe bağlı: her commit'ten sonra grafik arka planda kendiliğinden güncellensin.
               </p>
-              <CodeBlock title="Depo kökünde" code="node mindcore.mjs graph hook install" />
+              <CodeBlock title="Depo kökünde" code={`node mindcore.mjs graph hook install --build${project}`} />
             </li>
           </ol>
         </div>
