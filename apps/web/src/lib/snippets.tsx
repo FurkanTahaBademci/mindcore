@@ -66,6 +66,8 @@ notları orada tutulur.
   bulunduğunda ya da projeye özgü bir kural öğrenildiğinde (\`kind: "note"\`) veya kullanıcı
   "kaydet" dediğinde \`save_memory\` çağır. \`title\` kısa, \`content\` tek başına anlaşılır olsun.
 - \`scope\` varsayılan \`personal\`; ekip için önemliyse ve kullanıcı onaylarsa \`team\`.
+- Projede ortak görev listesi varsa işe başlamadan \`list_tasks\` ile bak, alacağın işi \`claim_task\` ile üstlen, bitince
+  ya da takılınca \`update_task\` ile durumunu yaz. Başkasının üstlendiği işe başlama.
 - Her mesajı kaydetme. Parola, API anahtarı, token, \`.env\` içeriği veya kişisel veri asla kaydetme.
 `;
 

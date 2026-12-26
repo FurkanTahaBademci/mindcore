@@ -3,11 +3,12 @@ import { z } from "zod";
 import { BadRequest, EMPTY_CONTEXT, MemoryKind, Scope, SearchMode, Slug, slugify, type AccessContext } from "@mindcore/core";
 import { CaptureMessagesInput, CaptureMessagesOutput, captureMessages } from "./capture.ts";
 import { registerCodeTools } from "./code-tools.ts";
+import { registerCommentTools } from "./comment-tools.ts";
+import { registerTaskTools } from "./task-tools.ts";
+import { json, projectArg } from "./tool-kit.ts";
 import type { Deps } from "../../deps.ts";
 import { memoryService } from "../memory/service.ts";
 import { projectsService } from "../projects/service.ts";
-
-const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 
 /** save_memory yalnızca damıtılmış bilgi kaydeder; ham konuşma kancaların (capture_messages) işidir. */
 const SaveKind = z.enum(["decision", "note", "code", "summary"]);
@@ -22,6 +23,8 @@ const INSTRUCTIONS = [
   "- Call save_memory when a durable decision is made or the user asks to remember something; " +
     "write a short title and self-contained content (what and why). Do not save secrets.",
   "- Use list_projects to discover accessible projects and create_project when the user asks to create a new project.",
+  "- Shared work: call list_tasks before picking up work in a project, claim_task before starting so teammates and other " +
+    "agents do not duplicate it, and update_task when done or blocked.",
 ].join("\n");
 
 /**
@@ -83,13 +86,6 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
     }
     return { projectId: found.id, hint: null };
   }
-
-  const projectArg = z
-    .string()
-    .min(1)
-    .max(500)
-    .optional()
-    .describe("Proje: slug, ad veya git remote (ör. mindcore, github.com/acme/mindcore). projectId yerine kullanılabilir.");
 
   server.registerTool(
     "get_context",
@@ -262,6 +258,8 @@ export function createMcpServer(deps: Deps, ctx: AccessContext): McpServer {
     },
   );
 
+  registerTaskTools(server, deps, ctx, resolveProject);
+  registerCommentTools(server, deps, ctx, resolveProject);
   registerCodeTools(server, deps, ctx); // kod grafiği araçları (docs/CODE-GRAPH.md)
   return server;
 }

@@ -3,6 +3,7 @@ import {
   assertOrgMember,
   assertTeamManager,
   BadRequest,
+  Conflict,
   Forbidden,
   NotFound,
   type AccessContext,
@@ -48,7 +49,8 @@ export function identityService({ db }: Deps) {
       // yalnızca etkin hesaplar eklenebilir.
       const user = await repo.findUserByEmail(db, input.email);
       if (!user || user.status !== "active") throw new NotFound("Kullanıcı eklenemedi");
-      await repo.upsertOrgMember(db, orgId, user.id, input.role);
+      // Var olan üyenin rolü buradan değişmez: yoksa yönetici, sahibi "ekleyerek" düşürebilirdi.
+      if (!(await repo.addOrgMember(db, orgId, user.id, input.role))) throw new Conflict("Bu kişi zaten üye");
       return { userId: user.id, role: input.role };
     },
 

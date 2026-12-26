@@ -56,6 +56,8 @@ const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard", label: "Genel bakış", icon: "home" },
   { to: "/memories", label: "Hafıza", icon: "memory" },
   { to: "/projects", label: "Projeler", icon: "folder" },
+  { to: "/tasks", label: "Görevler", icon: "tasks" },
+  { to: "/team", label: "Ekip", icon: "users" },
   { to: "/connect", label: "Araç bağla", icon: "link" },
 ];
 

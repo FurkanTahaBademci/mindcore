@@ -10,6 +10,9 @@ import { embeddingsModule } from "./modules/embeddings/routes.ts";
 import { authModules } from "./modules/auth/routes.ts";
 import { adminModule } from "./modules/admin/routes.ts";
 import { oauthModules } from "./modules/oauth/routes.ts";
+import { teamsModule } from "./modules/teams/routes.ts";
+import { sharingModule } from "./modules/sharing/routes.ts";
+import { tasksModule } from "./modules/tasks/routes.ts";
 import { codeGraphModule, codeGraphUploadRoutes } from "./modules/code-graph/routes.ts";
 import { loggerOptions, redactUrl } from "./lib/log-redact.ts";
 
@@ -17,7 +20,18 @@ import { loggerOptions, redactUrl } from "./lib/log-redact.ts";
  * Modül listesi. Her modül kendi rotalarını ve servisini taşır; yeni bir yetenek
  * (ör. dosya sürümleri, sınıflandırma) yeni bir modül olarak buraya eklenir.
  */
-const MODULES = [identityModule, projectsModule, memoryModule, mcpModule, embeddingsModule, adminModule, codeGraphModule];
+const MODULES = [
+  identityModule,
+  teamsModule,
+  projectsModule,
+  tasksModule,
+  memoryModule,
+  sharingModule,
+  mcpModule,
+  embeddingsModule,
+  adminModule,
+  codeGraphModule,
+];
 
 export async function buildServer(deps: Deps) {
   const app = Fastify({

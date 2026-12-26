@@ -12,3 +12,6 @@ export * from "./repositories/registrations.ts";
 export * from "./repositories/oauth.ts";
 export * from "./repositories/code-graph.ts";
 export * from "./repositories/admin-connections.ts";
+export * from "./repositories/org-admin.ts";
+export * from "./repositories/comments.ts";
+export * from "./repositories/tasks.ts";

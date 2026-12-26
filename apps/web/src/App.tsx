@@ -10,6 +10,8 @@ import { Dashboard } from "./pages/Dashboard.tsx";
 import { Memories, MemoryDetail } from "./pages/Memories.tsx";
 import { Projects } from "./pages/Projects.tsx";
 import { CodeGraph } from "./pages/CodeGraph.tsx";
+import { Tasks } from "./pages/Tasks.tsx";
+import { Team } from "./pages/Team.tsx";
 import { Connect } from "./pages/Connect.tsx";
 import { Consent } from "./pages/Consent.tsx";
 import { Account } from "./pages/Account.tsx";
@@ -47,6 +49,8 @@ export function App() {
                 <Route path="/memories/:id" element={<MemoryDetail />} />
                 <Route path="/projects" element={<Projects />} />
                 <Route path="/projects/:id/graph" element={<CodeGraph />} />
+                <Route path="/tasks" element={<Tasks />} />
+                <Route path="/team" element={<Team />} />
                 <Route path="/connect" element={<Connect />} />
                 <Route path="/keys" element={<Navigate to="/account" replace />} />
                 <Route path="/account" element={<Account />} />

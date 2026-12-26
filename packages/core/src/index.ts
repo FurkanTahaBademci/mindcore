@@ -6,3 +6,6 @@ export * from "./redact.ts";
 export * from "./context-pack.ts";
 export * from "./embedding.ts";
 export * from "./search-terms.ts";
+export * from "./teams.ts";
+export * from "./sharing.ts";
+export * from "./tasks.ts";

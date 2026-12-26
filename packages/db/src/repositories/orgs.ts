@@ -56,6 +56,16 @@ export async function listOrgsForUser(db: Db, userId: string): Promise<Org[]> {
   return rows;
 }
 
+/** Yalnızca yeni üye ekler; zaten üyeyse rolüne DOKUNMAZ ve false döner (son sahip böyle düşürülemez). */
+export async function addOrgMember(db: Db, orgId: string, userId: string, role: OrgRole): Promise<boolean> {
+  const { rowCount } = await db.query(
+    "INSERT INTO org_members(org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (org_id, user_id) DO NOTHING",
+    [orgId, userId, role],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Rolü koşulsuz yazar; yetki ve son sahip denetimi yapmaz (rol değişikliği: org-admin.ts withLockedOrgMembers). */
 export async function upsertOrgMember(db: Db, orgId: string, userId: string, role: OrgRole) {
   await db.query(
     `INSERT INTO org_members(org_id, user_id, role) VALUES ($1, $2, $3)

@@ -30,6 +30,8 @@ orada tutulur. Aşağıdaki kurallara uy:
   (bağlamı, gerekçeyi ve ilgili dosya yollarını yaz). İlgili dosya varsa `filePath` ver.
 - `scope` varsayılan olarak `personal` kalsın; ekip için önemliyse ve kullanıcı onaylarsa
   `team` kullan.
+- Projede ortak görev listesi varsa işe başlamadan `list_tasks` ile bak, alacağın işi `claim_task` ile üstlen, bitince
+  ya da takılınca `update_task` ile durumunu yaz. Başkasının üstlendiği işe başlama.
 - Her mesajı kaydetme; yalnızca sonradan işe yarayacak bilgiyi kaydet.
 - **Asla** parola, API anahtarı, token, `.env` içeriği veya kişisel veri kaydetme.
 

@@ -2,10 +2,11 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorMessage, MEMORY_KINDS, type Memory, type MemoryKind, type Project, type SearchMode } from "../lib/api.tsx";
 import { useMe } from "../lib/auth.tsx";
-import { formatDateTime, formatNumber, KIND_LABELS, platformLabel, SCOPE_LABELS } from "../lib/format.tsx";
+import { formatDateTime, formatNumber, KIND_LABELS, platformLabel } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
+import { MemoryComments, SharingCard } from "../components/MemorySharing.tsx";
 import { Button, ConfirmDialog, CopyButton, Empty, ErrorState, Icon, KindTag, Loading, useToast } from "../components/ui.tsx";
 
 const MODES: { value: SearchMode; label: string; hint: string }[] = [
@@ -325,63 +326,67 @@ export function MemoryDetail() {
                 {m.content}
               </pre>
             </article>
-            <aside className="card">
-              <dl className="facts">
-                <div>
-                  <dt>Zaman</dt>
-                  <dd>{formatDateTime(m.occurredAt)}</dd>
-                </div>
-                <div>
-                  <dt>Kaynak</dt>
-                  <dd>{platformLabel(m.sourcePlatform)}</dd>
-                </div>
-                <div>
-                  <dt>Kapsam</dt>
-                  <dd>{SCOPE_LABELS[m.scope] ?? m.scope}</dd>
-                </div>
-                {org && (
+            <aside className="stack">
+              <SharingCard
+                key={m.id}
+                memory={m}
+                onChange={(updated) => memory.setData((prev) => ({ ...prev, ...updated }))}
+              />
+              <div className="card">
+                <dl className="facts">
                   <div>
-                    <dt>Organizasyon</dt>
-                    <dd>{org.name}</dd>
+                    <dt>Zaman</dt>
+                    <dd>{formatDateTime(m.occurredAt)}</dd>
                   </div>
-                )}
-                {m.projectId && (
                   <div>
-                    <dt>Proje</dt>
-                    <dd>{project?.name ?? <code>{m.projectId}</code>}</dd>
+                    <dt>Kaynak</dt>
+                    <dd>{platformLabel(m.sourcePlatform)}</dd>
                   </div>
-                )}
-                {m.filePath && (
+                  {org && (
+                    <div>
+                      <dt>Organizasyon</dt>
+                      <dd>{org.name}</dd>
+                    </div>
+                  )}
+                  {m.projectId && (
+                    <div>
+                      <dt>Proje</dt>
+                      <dd>{project?.name ?? <code>{m.projectId}</code>}</dd>
+                    </div>
+                  )}
+                  {m.filePath && (
+                    <div>
+                      <dt>Dosya</dt>
+                      <dd>
+                        <code>{m.filePath}</code>
+                      </dd>
+                    </div>
+                  )}
                   <div>
-                    <dt>Dosya</dt>
-                    <dd>
-                      <code>{m.filePath}</code>
-                    </dd>
+                    <dt>Boyut</dt>
+                    <dd>≈ {formatNumber(m.tokenCount)} token</dd>
                   </div>
-                )}
-                <div>
-                  <dt>Boyut</dt>
-                  <dd>≈ {formatNumber(m.tokenCount)} token</dd>
-                </div>
-                {m.tags.length > 0 && (
+                  {m.tags.length > 0 && (
+                    <div>
+                      <dt>Etiketler</dt>
+                      <dd className="chips">
+                        {m.tags.map((t) => (
+                          <span key={t} className="badge">
+                            {t}
+                          </span>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
                   <div>
-                    <dt>Etiketler</dt>
-                    <dd className="chips">
-                      {m.tags.map((t) => (
-                        <span key={t} className="badge">
-                          {t}
-                        </span>
-                      ))}
-                    </dd>
+                    <dt>Sahibi</dt>
+                    <dd>{isOwner ? "Siz" : (m.ownerName ?? "Başka bir üye")}</dd>
                   </div>
-                )}
-                <div>
-                  <dt>Sahibi</dt>
-                  <dd>{isOwner ? "Siz" : (m.ownerName ?? "Başka bir üye")}</dd>
-                </div>
-              </dl>
+                </dl>
+              </div>
             </aside>
           </div>
+          <MemoryComments key={m.id} memory={m} />
         </>
       )}
       <ConfirmDialog

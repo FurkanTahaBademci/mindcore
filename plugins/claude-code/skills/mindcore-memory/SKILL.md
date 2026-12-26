@@ -29,3 +29,8 @@ description: MINDCORE ortak hafızasını kullanma kuralları. Yeni bir göreve 
 varsa `filePath` ver. `scope` varsayılan `personal`; ekip için önemliyse ve kullanıcı onaylarsa
 `team`. Her mesajı kaydetme. Parola, API anahtarı, token, `.env` içeriği veya kişisel veri
 asla kaydetme.
+
+## Ortak görevler
+
+- Projede ortak görev listesi varsa işe başlamadan `list_tasks` ile bak, alacağın işi `claim_task` ile üstlen, bitince
+  ya da takılınca `update_task` ile durumunu yaz. Başkasının üstlendiği işe başlama.

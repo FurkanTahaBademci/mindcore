@@ -18,7 +18,7 @@ import {
   insertApiKey,
   migrate,
   updateUser,
-  upsertOrgMember,
+  addOrgMember,
   createOrg,
 } from "@mindcore/db";
 import { generateApiKey } from "../lib/api-keys.ts";
@@ -58,7 +58,7 @@ try {
       : values.org
         ? await createOrg(db, user.id, values.org, values.org)
         : await createPersonalOrg(db, user);
-    if (existing) await upsertOrgMember(db, existing.id, user.id, "member");
+    if (existing) await addOrgMember(db, existing.id, user.id, "member");
     console.log(JSON.stringify({ user, org: { id: org.id, slug: org.slug }, apiKey: await newKey(user.id, "default") }, null, 2));
   } else if (command === "create-key") {
     const user = await findUserByEmail(db, values.email);

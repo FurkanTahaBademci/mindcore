@@ -186,7 +186,7 @@ export function authService({ db, config }: Deps) {
         ...(inv.kind === "invite" ? { status: "active" as const } : {}),
       }))!;
       if (inv.kind === "invite") {
-        if (inv.orgId) await repo.upsertOrgMember(db, inv.orgId, user.id, "member");
+        if (inv.orgId) await repo.addOrgMember(db, inv.orgId, user.id, "member");
         else await createPersonalOrg(db, user);
       } else {
         // Şifre sıfırlama: hesabın ele geçirilmiş olabileceği varsayılır; tüm web oturumları,

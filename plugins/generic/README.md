@@ -23,10 +23,7 @@ Eski HTTP+SSE taşıması desteklenmez; istemcide "Streamable HTTP" / "http" tü
 ### Diğer istemciler
 
 - **Claude (web / masaüstü):** Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle → adresi yapıştırın.
-- **VS Code (Copilot):** `code --add-mcp '{"name":"mindcore","type":"http","url":"https://mindcore.oynasakya.com/mcp"}'`
-  ya da Komut Paleti → **MCP: Add Server** → HTTP. VS Code'un MCP yapılandırma belgeleri yalnızca
-  önceden kayıtlı `clientId` ile OAuth'u tarif ediyor; dinamik istemci kaydıyla adres-yalnız
-  bağlantının çalıştığı bu belgelerden doğrulanamadı.
+- **VS Code (Copilot):** [`plugins/vscode`](../vscode/README.md).
 
 ## Araçlar
 
@@ -38,6 +35,8 @@ Eski HTTP+SSE taşıması desteklenmez; istemcide "Streamable HTTP" / "http" tü
 | `save_memory` | Karar, not veya kod parçasını açıkça kaydeder |
 | `list_projects` | Erişilebilen organizasyon ve projeler |
 | `create_project` | Yeni bir proje oluşturur (`slug` verilmezse `name`'den üretilir) |
+| `list_tasks`, `create_task`, `claim_task`, `update_task` | Projenin ortak görev listesi: işi üstlenme ve durum (`docs/TASKS.md`) |
+| `list_comments`, `add_comment` | Kayıtlardaki yorumlar (`docs/SHARING.md`) |
 | `capture_messages` | Konuşma mesajlarını toplu kaydeder; ajan için değil, platform kancaları için |
 
 ## Talimat parçası

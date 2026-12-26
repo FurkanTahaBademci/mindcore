@@ -100,6 +100,12 @@ export function memoryService(deps: Deps) {
     return { hits, mode };
   }
 
+  /** Paylaşılan kayıtların kime ait olduğu görünsün (yalnızca zaten görünür kayıtlar için çağrılır). */
+  async function withOwnerNames(items: repo.Memory[]) {
+    const names = await repo.displayNames(db, [...new Set(items.map((m) => m.ownerUserId))]);
+    return items.map((m) => ({ ...m, ownerName: names.get(m.ownerUserId) ?? null }));
+  }
+
   return {
     /** Eklentilerden gelen kayıtları: yetki kontrolü → gizli bilgi maskeleme → tekilleştirme → yazma. */
     async ingest(ctx: AccessContext, input: IngestBatchInput) {
@@ -249,12 +255,12 @@ export function memoryService(deps: Deps) {
     async get(ctx: AccessContext, id: string) {
       const memory = await repo.getVisibleMemory(db, ctx, id);
       if (!memory) throw new NotFound("Kayıt bulunamadı");
-      return memory;
+      return (await withOwnerNames([memory]))[0]!;
     },
 
     async recent(ctx: AccessContext, opts: { orgId?: string; projectId?: string; limit: number }) {
       const scope = await resolveScope(ctx, opts.orgId, opts.projectId);
-      return repo.listRecentMemories(db, ctx, { ...scope, limit: opts.limit });
+      return withOwnerNames(await repo.listRecentMemories(db, ctx, { ...scope, limit: opts.limit }));
     },
 
     async remove(ctx: AccessContext, id: string) {

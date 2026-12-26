@@ -391,10 +391,11 @@ describe("MCP", () => {
     const tools = await mcp("ayse", "tools/list", {});
     const names = tools.result.tools.map((t: { name: string }) => t.name).sort();
     assert.deepEqual(names, [
-      "capture_messages",
+      "add_comment", "capture_messages", "claim_task",
       // kod grafiği (mcp/code-tools.ts)
       "code_explain", "code_graph_status", "code_grep", "code_impact", "code_path", "code_read", "code_search",
-      "create_project", "get_context", "get_memory", "list_projects", "prepare_graph_upload", "save_memory", "search_memory",
+      "create_project", "create_task", "get_context", "get_memory", "list_comments", "list_projects", "list_tasks",
+      "prepare_graph_upload", "save_memory", "search_memory", "update_task",
     ]);
 
     const ctx = await mcp("ayse", "tools/call", { name: "get_context", arguments: { query: "pgvector" } });

@@ -128,8 +128,11 @@ sorusu bu tablodan ölçülecektir.
 | GET/DELETE | `/v1/oauth/grants[/:id]` | Bağlı uygulamalar / bağlantıyı kes (yalnızca web oturumu) |
 | GET/POST/PUT/DELETE | `/v1/projects/:id/graph[/uploads\|/search\|/nodes/:nodeId]`, `/v1/projects/:id/code/{file,search}`, `/v1/graph-uploads/:token[/graph\|/source\|/complete]` | Kod grafiği (graphify): tek kullanımlık yükleme adresi (`mco_` de kabul), özet, düğüm arama/ayrıntı, kaynak kod okuma/arama — docs/CODE-GRAPH.md |
 
+Ortak çalışma uçları: üye ve ekip yönetimi `docs/TEAMS.md`, paylaşım ve yorumlar `docs/SHARING.md`, görevler `docs/TASKS.md`.
+
 **MCP araçları:** `get_context`, `search_memory`, `get_memory`, `save_memory`, `list_projects`,
 `capture_messages` (yalnızca istemci kayıt kancaları için; metin çıktısı `{}`, sayılar `structuredContent`'te).
+Ortak çalışma: `list_tasks`, `create_task`, `claim_task`, `update_task` (`mcp/task-tools.ts`), `list_comments`, `add_comment` (`mcp/comment-tools.ts`).
 Kod grafiği araçları (`mcp/code-tools.ts`): `code_graph_status`, `code_search`, `code_explain`, `code_path`, `code_impact`, `code_read`, `code_grep`, `prepare_graph_upload`.
 
 ### Tek tıkla MCP bağlantısı (OAuth 2.1)
@@ -297,8 +300,7 @@ sayesinde ~490 token'dır. Örneklem küçük; sayılar yön göstericidir.
   yeniden başlatmada sıfırlanır, birden çok API örneğinde örnek başına uygulanır. Ters vekil arkasında
   gerçek IP için `TRUST_PROXY=true` gerekir.
 - Kayıt kancası araç çağrılarını ve dosya değişikliklerini henüz göndermez.
-- OAuth: yalnızca dinamik istemci kaydı (DCR) var; Client ID Metadata Documents (MCP 2026-07-28'in önerdiği,
-  DCR'yi kullanımdan kaldırdığı yöntem) desteklenmiyor ve üst veride ilan edilmiyor — istemciler DCR'ye düşer.
+- OAuth: hem Client ID Metadata Documents hem dinamik istemci kaydı (DCR) desteklenir (`docs/MCP-OAUTH.md`).
   Kayıt/belirteç hız sınırları da bellek içi ve süreç başınadır. Hiç kullanılmamış kayıtlı istemciler silinmez.
 - `retrieval_logs.project_tokens` yalnızca kayıt içeriklerini sayar; bağlamdaki kayıt başlıkları
   (tür, tarih, id) sayılmaz. Küçük projelerde gönderilen bağlam bu tabandan büyük çıkabilir.
