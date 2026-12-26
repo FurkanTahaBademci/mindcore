@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
 import {
+  addOrgMember,
   createOAuthClient,
   createOrg,
   createPool,
@@ -222,6 +223,95 @@ describe("giriş ve oturum çerezi", () => {
     assert.equal((await login("veli@ornek.com", "yeni-sifre-12345")).status, 200);
     // Geri al (sonraki testler eski şifreyi kullanır)
     await setUserPassword(db, ids.veli!, await hashPassword(PASSWORD));
+  });
+});
+
+describe("görünen ad (PATCH /v1/me)", () => {
+  let cookie = "";
+  const rename = (displayName: unknown, opts: Opts = { cookie }) =>
+    call("PATCH", "/v1/me", { ...opts, body: { displayName } });
+  const nameOf = async (id: string) =>
+    (await db.query("SELECT display_name FROM users WHERE id = $1", [id])).rows[0].display_name as string;
+
+  before(async () => {
+    cookie = await loginCookie("veli@ornek.com");
+  });
+  after(async () => {
+    await updateUser(db, ids.veli!, { displayName: "Veli" });
+  });
+
+  test("kişi kendi adını değiştirir; yanıt GET /v1/me ile aynı, başkasının adı değişmez", async () => {
+    const res = await call("PATCH", "/v1/me", {
+      cookie,
+      body: { displayName: "Veli Çağrı Öztürk", id: ids.admin, isAdmin: true, status: "suspended" },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.user.displayName, "Veli Çağrı Öztürk");
+    assert.equal(res.body.user.id, ids.veli);
+    assert.equal(res.body.user.isAdmin, false);
+    assert.equal(res.body.user.status, "active");
+    assert.deepEqual(res.body, (await call("GET", "/v1/me", { cookie })).body);
+    assert.equal(await nameOf(ids.admin!), "Yönetici");
+  });
+
+  test("baştaki/sondaki boşluk atılır, ardışık boşluklar teke iner; 120 karakter sınırı dahil", async () => {
+    assert.equal((await rename("  Veli \u00a0  Demir ")).body.user.displayName, "Veli Demir");
+    const longest = "ş".repeat(120);
+    assert.equal((await rename(` ${longest} `)).body.user.displayName, longest);
+  });
+
+  test("boş, uzun ve gizli karakterli ad 400; ad değişmez", async () => {
+    assert.equal((await rename("Veli Demir")).status, 200);
+    const cases: Array<[string, unknown, RegExp]> = [
+      ["boş", "", /Ad gerekli/],
+      ["yalnızca boşluk", "   ", /Ad gerekli/],
+      ["eksik", undefined, /Ad gerekli/],
+      ["metin değil", 42, /Ad gerekli/],
+      ["uzun", "a".repeat(121), /en fazla 120/],
+      ["NUL", "Ve\u0000li", /görünmez/],
+      ["satır sonu", "Veli\nYönetici", /görünmez/],
+      ["sıfır genişlik", "Ve\u200bli", /görünmez/],
+      ["bidi geçersiz kılma", "Veli\u202eicitenöY", /görünmez/],
+      ["bidi yalıtma", "\u2066Veli\u2069", /görünmez/],
+      ["BOM", "\ufeffVeli", /görünmez/],
+      ["boş görünen harf", "\u3164", /görünmez/],
+    ];
+    for (const [label, value, message] of cases) {
+      const res = await rename(value);
+      assert.equal(res.status, 400, label);
+      assert.match(res.body.message, message, label);
+    }
+    assert.equal(await nameOf(ids.veli!), "Veli Demir");
+  });
+
+  test("oturumsuz 401, CSRF başlıksız 403, API anahtarıyla 403 session_required", async () => {
+    const before = await nameOf(ids.veli!);
+    assert.equal((await rename("Kimse", {})).status, 401);
+    const csrf = await rename("Kimse", { cookie, csrf: false });
+    assert.equal(csrf.status, 403);
+    assert.equal(csrf.body.error, "csrf");
+    const key = await rename("Kimse", { bearer: veliKey });
+    assert.equal(key.status, 403);
+    assert.equal(key.body.error, "session_required");
+    assert.equal(await nameOf(ids.veli!), before);
+  });
+
+  test("yeni ad organizasyon üye listesinde ekip arkadaşına görünür", async () => {
+    const mate = await createUser(db, "ad-arkadas@ornek.com", "Arkadaş");
+    const org = await createOrg(db, mate.id, "Ad Testi", "ad-testi");
+    await addOrgMember(db, org.id, ids.veli!, "member");
+    try {
+      assert.equal((await rename("Veli Yeni")).status, 200);
+      const list = await call("GET", `/v1/orgs/${org.id}/members`, { bearer: await newApiKey(mate.id) });
+      assert.equal(list.status, 200);
+      const byId = new Map(list.body.map((m: { id: string; displayName: string }) => [m.id, m.displayName]));
+      assert.equal(byId.get(ids.veli!), "Veli Yeni");
+      assert.equal(byId.get(mate.id), "Arkadaş");
+    } finally {
+      // Sonraki testler toplam kullanıcı/anahtar sayılarına bakar.
+      await db.query("DELETE FROM organizations WHERE id = $1", [org.id]);
+      await db.query("DELETE FROM users WHERE id = $1", [mate.id]);
+    }
   });
 });
 

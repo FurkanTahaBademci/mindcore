@@ -174,6 +174,22 @@ export const ChangePasswordInput = z.object({
 });
 export type ChangePasswordInput = z.infer<typeof ChangePasswordInput>;
 
+/**
+ * Kontrol, görünmez ve yazı yönünü değiştiren (bidi) karakterler: adı başka biri gibi ya da boş
+ * göstermeye yarar. Panel aynı kuralı apps/web/src/pages/Account.tsx içinde uygular.
+ */
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/** Kişinin kendi hesabında değiştirebildiği alanlar; uzunluk sınırı kayıttakiyle aynı. */
+export const UpdateMeInput = z.object({
+  displayName: z
+    .string("Ad gerekli")
+    .refine((s) => !HIDDEN_CHARS.test(s), "Ad görünmez ya da kontrol karakteri içeremez")
+    .transform((s) => s.replace(/\s+/g, " ").trim())
+    .pipe(z.string().min(1, "Ad gerekli").max(120, "Ad en fazla 120 karakter olabilir")),
+});
+export type UpdateMeInput = z.infer<typeof UpdateMeInput>;
+
 export const AdminUpdateUserInput = z.object({
   status: z.enum(["active", "suspended"]).optional(),
   isAdmin: z.boolean().optional(),

@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { AddOrgMemberInput, AddTeamMemberInput, CreateOrgInput, CreateTeamInput } from "@mindcore/core";
+import { AddOrgMemberInput, AddTeamMemberInput, CreateOrgInput, CreateTeamInput, UpdateMeInput } from "@mindcore/core";
 import { IdParam, parse } from "../../lib/validate.ts";
 import { requireSession } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
@@ -14,6 +14,11 @@ export const identityModule =
     const svc = identityService(deps);
 
     app.get("/v1/me", (req) => svc.me(req.auth.user, req.auth.access));
+    // Hesap değişikliği yalnızca web oturumuyla (403 session_required); kişi yalnızca kendi kaydını değiştirir.
+    app.patch("/v1/me", { bodyLimit: 16 * 1024 }, async (req) => {
+      requireSession(req);
+      return svc.updateMe(req.auth.access, parse(UpdateMeInput, req.body));
+    });
 
     app.post("/v1/orgs", async (req, reply) =>
       reply.status(201).send(await svc.createOrg(req.auth.access, parse(CreateOrgInput, req.body))),

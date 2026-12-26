@@ -16,7 +16,7 @@ Panel API ile **aynı alan adında** çalışır (`https://<alan>/` → SPA, `/v
 - **Askıdaki (`suspended`) kullanıcının** API anahtarları ve MCP istekleri `403 account_suspended` alır.
   Askıya alma anında kullanıcının **tüm web oturumları ve MCP OAuth izinleri/belirteçleri iptal edilir**
   (yeniden etkinleştirilince yeniden giriş/bağlantı gerekir). API anahtarları iptal edilmez; askı kalkınca yeniden çalışır.
-- **Hesap ve yetki yönetimi yalnızca web oturumuyla** yapılır: `/v1/admin/*`, `POST /v1/auth/password`,
+- **Hesap ve yetki yönetimi yalnızca web oturumuyla** yapılır: `/v1/admin/*`, `PATCH /v1/me`, `POST /v1/auth/password`,
   `POST /v1/api-keys` ve `DELETE /v1/api-keys/:id` Bearer (API anahtarı ya da OAuth belirteci) ile çağrılırsa
   `403 session_required` döner. Bearer ile diğer her şey (hafıza, bağlam, projeler, `GET /v1/me`, `GET /v1/api-keys`, MCP) çalışır.
 - `invited` durumundaki kullanıcı giriş yapamaz (şifresi yoktur). `pending` / `rejected` kullanıcı da giriş yapamaz (bkz. "Kayıt ve onay").
@@ -53,6 +53,7 @@ Ayrıca platform yöneticisi bayrağı: `isAdmin: boolean` (org rollerinden bağ
 | GET | `/v1/auth/invitations/:token` (kimliksiz) | — | `200 { email, displayName, kind: "invite"\|"reset", expiresAt }`; geçersiz/kullanılmış/süresi dolmuş → `404 invitation_invalid`; `429 rate_limited` |
 | POST | `/v1/auth/invitations/:token/accept` (kimliksiz) | `{ displayName?, password }` | `200 { user }` + çerez. Davet: kullanıcı `active` olur. Sıfırlama: şifre değişir; kullanıcının **tüm web oturumları, tüm API anahtarları ve tüm MCP OAuth izinleri** iptal edilir; `429 rate_limited` |
 | POST | `/v1/auth/password` (yalnızca web oturumu) | `{ currentPassword, newPassword }` | `204`; diğer web oturumları iptal (API anahtarları ve OAuth izinleri korunur). `400` hatalı mevcut şifre, `403 session_required`, `429 rate_limited` |
+| PATCH | `/v1/me` (yalnızca web oturumu) | `{ displayName (1–120) }` | `200 { user, orgs, teams }` (`GET /v1/me` ile aynı). Kişi yalnızca kendi adını değiştirir; baştaki/sondaki boşluk atılır, ardışık boşluklar teke iner. `400` boş, uzun ya da görünmez/kontrol/yazı yönü karakteri içeren ad, `403 session_required` |
 
 Şifre kuralı: en az 10 karakter. Hash: Node `crypto.scrypt` (ek bağımlılık yok), sabit zamanlı karşılaştırma.
 Aynı anda en fazla 4 scrypt çalışır; dolu olduğunda istek kuyruğa alınmaz, `429 rate_limited` döner.

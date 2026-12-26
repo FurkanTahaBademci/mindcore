@@ -101,6 +101,7 @@ sorusu bu tablodan ölçülecektir.
 |---|---|---|
 | GET | `/health` | Sağlık (kimliksiz) |
 | GET | `/v1/me` | Kullanıcı, org'lar, ekipler |
+| PATCH | `/v1/me` | Kendi görünen adını değiştir (yalnızca web oturumu) |
 | POST | `/v1/orgs` | Org oluştur (oluşturan owner) |
 | GET/POST | `/v1/orgs/:id/members` | Üyeleri listele / davet et (admin); kişi kabul edince üye olur |
 | GET | `/v1/orgs/:id/teams` | Ekipler |

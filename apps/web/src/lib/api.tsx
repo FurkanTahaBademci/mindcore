@@ -346,6 +346,7 @@ function query(params: Record<string, string | number | undefined>) {
 export const api = {
   // Kimlik
   me: (signal?: AbortSignal) => request<Me>("GET", "/v1/me", { silent401: true, signal }),
+  updateMe: (body: { displayName: string }) => request<Me>("PATCH", "/v1/me", { body }),
   login: (email: string, password: string) =>
     request<{ user: User }>("POST", "/v1/auth/login", { body: { email, password }, silent401: true }),
   logout: () => request<void>("POST", "/v1/auth/logout", { silent401: true }),

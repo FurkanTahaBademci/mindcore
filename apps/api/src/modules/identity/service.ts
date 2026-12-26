@@ -11,6 +11,7 @@ import {
   type AddTeamMemberInput,
   type CreateOrgInput,
   type CreateTeamInput,
+  type UpdateMeInput,
 } from "@mindcore/core";
 import * as repo from "@mindcore/db";
 import type { Db } from "@mindcore/db";
@@ -24,11 +25,20 @@ export function createPersonalOrg(db: Db, user: repo.User) {
 }
 
 export function identityService({ db }: Deps) {
+  async function me(user: repo.User, ctx: AccessContext) {
+    const orgs = await repo.listOrgsForUser(db, user.id);
+    const teams = [...ctx.teams].map(([id, t]) => ({ id, ...t }));
+    return { user, orgs, teams };
+  }
+
   return {
-    async me(user: repo.User, ctx: AccessContext) {
-      const orgs = await repo.listOrgsForUser(db, user.id);
-      const teams = [...ctx.teams].map(([id, t]) => ({ id, ...t }));
-      return { user, orgs, teams };
+    me,
+
+    /** Kişinin kendi görünen adı; yanıt GET /v1/me ile aynı biçimdedir. */
+    async updateMe(ctx: AccessContext, input: UpdateMeInput) {
+      const user = await repo.updateUser(db, ctx.userId, { displayName: input.displayName });
+      if (!user) throw new NotFound("Kullanıcı bulunamadı");
+      return me(user, ctx);
     },
 
     createOrg: (ctx: AccessContext, input: CreateOrgInput) =>

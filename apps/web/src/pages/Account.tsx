@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { api, errorMessage, type ApiKey } from "../lib/api.tsx";
-import { useMe } from "../lib/auth.tsx";
+import { useAuth, useMe } from "../lib/auth.tsx";
 import { formatDate, formatDateTime, formatRelative, ROLE_LABELS } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
 import { Alert, Button, ConfirmDialog, Field, StatusBadge, useToast } from "../components/ui.tsx";
 
 const MIN_PASSWORD = 10;
+const MAX_NAME = 120;
+/** API ile aynı kural (packages/core/src/schemas.ts, UpdateMeInput). */
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 export function Account() {
   useTitle("Hesap");
@@ -23,11 +26,8 @@ export function Account() {
               Profil
             </h2>
           </div>
+          <DisplayName current={user.displayName} />
           <dl className="facts">
-            <div>
-              <dt>Ad</dt>
-              <dd>{user.displayName}</dd>
-            </div>
             <div>
               <dt>E-posta</dt>
               <dd>{user.email}</dd>
@@ -77,6 +77,70 @@ export function Account() {
 
       <LegacyKeys />
     </div>
+  );
+}
+
+function DisplayName({ current }: { current: string }) {
+  const { setMe } = useAuth();
+  const toast = useToast();
+  const [value, setValue] = useState(current);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const name = value.replace(/\s+/g, " ").trim();
+  const changed = name !== current;
+  const invalid = !changed
+    ? null
+    : !name
+      ? "Ad boş olamaz."
+      : HIDDEN_CHARS.test(value)
+        ? "Ad görünmez ya da kontrol karakteri içeremez."
+        : name.length > MAX_NAME
+          ? `Ad en fazla ${MAX_NAME} karakter olabilir.`
+          : null;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !changed || invalid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const me = await api.updateMe({ displayName: name });
+      setMe(me);
+      setValue(me.user.displayName);
+      toast("Adınız güncellendi");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card-pad form" onSubmit={submit} style={{ paddingBottom: 0 }} noValidate>
+      <Field label="Görünen ad" hint="Ekip arkadaşlarınız sizi bu adla görür." error={invalid ?? error}>
+        {(p) => (
+          <input
+            {...p}
+            className="input"
+            autoComplete="name"
+            required
+            maxLength={MAX_NAME}
+            readOnly={busy}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError(null);
+            }}
+          />
+        )}
+      </Field>
+      <div className="form-actions">
+        <Button type="submit" variant="primary" loading={busy} disabled={busy || !changed || !!invalid}>
+          Kaydet
+        </Button>
+      </div>
+    </form>
   );
 }
 

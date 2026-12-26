@@ -13,6 +13,8 @@ interface AuthValue {
   user: User | null;
   /** /v1/me'yi yeniden yükler (giriş, davet kabulü sonrası). */
   refresh: () => Promise<Me | null>;
+  /** Sunucudan dönen güncel hesabı yerleştirir (ad değişikliği sonrası; menü ve sayfalar hemen yenilenir). */
+  setMe: (me: Me) => void;
   logout: () => Promise<void>;
 }
 
@@ -34,6 +36,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ status: "error", message: (err as Error).message });
       return null;
     }
+  }, []);
+
+  // Bu arada oturum kapandıysa yeniden açılmış gibi gösterme.
+  const setMe = useCallback((me: Me) => {
+    setState((s) => (s.status === "authenticated" ? { status: "authenticated", me } : s));
   }, []);
 
   useEffect(() => {
@@ -59,9 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me: state.status === "authenticated" ? state.me : null,
       user: state.status === "authenticated" ? state.me.user : null,
       refresh,
+      setMe,
       logout,
     }),
-    [state, refresh, logout],
+    [state, refresh, setMe, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
