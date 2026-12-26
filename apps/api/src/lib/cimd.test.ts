@@ -172,6 +172,8 @@ describe("yanıt doğrulama", () => {
       [ok({ ...DOC, token_endpoint_auth_method: "private_key_jwt" }), /token_endpoint_auth_method/],
       [ok({ ...DOC, client_secret: "x" }), /client_secret/],
       [ok({ ...DOC, grant_types: ["implicit"] }), /grant_types/],
+      [ok({ ...DOC, grant_types: ["urn:ietf:params:oauth:grant-type:device_code"] }), /grant_types/],
+      [ok({ ...DOC, grant_types: "authorization_code" }), /grant_types/],
       [ok({ ...DOC, response_types: ["token"] }), /response_types/],
     ];
     for (const [res, re] of cases) {

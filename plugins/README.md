@@ -6,6 +6,7 @@
 | OpenAI Codex | `~/.codex/config.toml`, onay `codex mcp login` | Var | Var — `mcp_tool` kancaları (`UserPromptSubmit`, `Stop`), proje başına | [codex](./codex/README.md) |
 | Cursor | `.cursor/mcp.json` ya da kurulum bağlantısı | Var | Yok — kancalar MCP aracı çağıramaz; kurallarla `save_memory` | [cursor](./cursor/README.md) |
 | Google Antigravity | `agy mcp add --type http mindcore …` ya da eklenti/`mcp_config.json`, onay IDE/Uygulama/CLI (kod yapıştırılır) | Var | Yok — kancalar yalnızca kabuk komutu; kurallarla `save_memory` | [antigravity](./antigravity/README.md) |
+| VS Code (Copilot) | Kurulum bağlantısı ya da `mcp.json`, onay tarayıcıda | Var | Yok — talimat dosyasıyla `save_memory` | [vscode](./vscode/README.md) |
 | Diğer MCP istemcileri | Adresi ekleyin | Var | Yok | [generic](./generic/README.md) |
 
 Bütün platformlar aynı uç noktayı kullanır ve API anahtarı gerektirmez:

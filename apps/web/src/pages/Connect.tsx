@@ -146,7 +146,6 @@ export function ConnectOptions() {
         </Tool>
         <Tool
           name="VS Code"
-          badge="Deneysel"
           action={
             <span className="row" style={{ gap: 6 }}>
               <a className="btn btn-primary btn-sm" href={vscodeInstallLink()}>
@@ -158,9 +157,10 @@ export function ConnectOptions() {
             </span>
           }
         >
-          VS Code sunucu ayrıntılarını gösterir; <strong>Install</strong> deyin. Sunucu ilk başladığında oturum açmanız
-          istenir. VS Code belgelerinde yalnızca adresle (anahtarsız) OAuth bağlantısı henüz doğrulanmadı; çalışmazsa bize
-          bildirin.
+          VS Code sunucu ayrıntılarını gösterir; <strong>Install</strong> deyin. Araçlar Copilot Chat'in{" "}
+          <strong>Agent</strong> kipinde görünür. Bağlanmadıysa Komut Paleti'nde <strong>MCP: List Servers</strong> →
+          mindcore → <strong>Start Server</strong> deyip açılan sayfada onay verin. VS Code içindeki Claude Code ve Codex
+          eklentileri bu ayarı kullanmaz; onları aşağıdaki kendi adımlarıyla bağlayın.
         </Tool>
         <Tool name="Claude Code">
           <div className="stack" style={{ gap: 8 }}>

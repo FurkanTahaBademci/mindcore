@@ -159,11 +159,12 @@ export function oauthService(deps: Deps) {
         if (problem) throw new OAuthError("invalid_redirect_uri", `redirect_uri geçersiz (${uri}): ${problem}`);
       }
       const grantTypes = m.grant_types ?? ["authorization_code", "refresh_token"];
-      if (!grantTypes.includes("authorization_code") || grantTypes.some((g) => g !== "authorization_code" && g !== "refresh_token")) {
-        throw new OAuthError("invalid_client_metadata", "grant_types yalnızca authorization_code ve refresh_token olabilir");
+      // Desteklenmeyen ek türler (ör. device_code) yok sayılır; yanıt gerçekte verilen türleri bildirir (RFC 7591 §3.2.1).
+      if (!grantTypes.includes("authorization_code")) {
+        throw new OAuthError("invalid_client_metadata", "grant_types authorization_code içermeli");
       }
-      if (m.response_types && m.response_types.some((r) => r !== "code")) {
-        throw new OAuthError("invalid_client_metadata", "response_types yalnızca code olabilir");
+      if (m.response_types && !m.response_types.includes("code")) {
+        throw new OAuthError("invalid_client_metadata", "response_types code içermeli");
       }
       let clientUri: string | null = null;
       if (m.client_uri) {

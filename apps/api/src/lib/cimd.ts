@@ -244,11 +244,11 @@ export function parseCimdResponse(clientId: string, res: CimdFetchResult, maxByt
     if (problem) throw new CimdError(`redirect_uri geçersiz (${uri}): ${problem}`);
   }
   const grantTypes = d.grant_types === undefined ? ["authorization_code"] : asStringArray(d.grant_types);
-  if (!grantTypes || !grantTypes.includes("authorization_code") || grantTypes.some((g) => g !== "authorization_code" && g !== "refresh_token")) {
-    throw new CimdError("grant_types yalnızca authorization_code ve refresh_token olabilir");
-  }
+  // Belge istemcinin TÜM yeteneklerini anlatır (VS Code device_code da yazar), yalnızca bizimle kullanacaklarını
+  // değil: fazlası yok sayılır. Yeni yetki doğmaz, /oauth/token yalnızca kod ve yenileme akışını kabul eder.
+  if (!grantTypes?.includes("authorization_code")) throw new CimdError("grant_types authorization_code içermeli");
   const responseTypes = d.response_types === undefined ? ["code"] : asStringArray(d.response_types);
-  if (!responseTypes || responseTypes.some((r) => r !== "code")) throw new CimdError("response_types yalnızca code olabilir");
+  if (!responseTypes?.includes("code")) throw new CimdError("response_types code içermeli");
 
   const host = new URL(clientId).hostname;
   const rawName = typeof d.client_name === "string" ? d.client_name.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";

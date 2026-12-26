@@ -325,6 +325,57 @@ describe("Client ID Metadata Document (Antigravity ≥ 2.6.0, yerel)", () => {
     });
   }
 
+  test("VS Code: belgede device_code da var; tam akış çalışır, device_code yine verilmez", async () => {
+    // 2026-12-26'da https://vscode.dev/oauth/client-metadata.json adresinden alınan belge.
+    const id = "https://vscode.dev/oauth/client-metadata.json";
+    const deviceCode = "urn:ietf:params:oauth:grant-type:device_code";
+    docs.set(
+      id,
+      json(
+        {
+          client_name: "Visual Studio Code",
+          logo_uri: "https://code.visualstudio.com/assets/branding/code-stable.png",
+          grant_types: ["authorization_code", "refresh_token", deviceCode],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+          application_type: "native",
+          client_id: id,
+          client_uri: "https://vscode.dev/product",
+          redirect_uris: ["http://127.0.0.1:33418/", "https://vscode.dev/redirect"],
+        },
+        { "content-type": "application/json; charset=utf-8", "cache-control": "no-store,no-cache,max-age=0" },
+      ),
+    );
+    for (const cb of ["http://127.0.0.1:33418/", "http://127.0.0.1:51234/", "https://vscode.dev/redirect"]) {
+      const c = await authorizeAndApprove(id, cb, RESOURCE);
+      assert.equal(c.info.client.name, "Visual Studio Code");
+      assert.equal(c.info.clientIdHost, "vscode.dev");
+      const tok = await call("POST", "/oauth/token", {
+        form: { grant_type: "authorization_code", code: c.code, code_verifier: c.verifier, client_id: id, redirect_uri: cb, resource: RESOURCE },
+      });
+      assert.equal(tok.status, 200, JSON.stringify(tok.body));
+      assert.equal((await mcpInit(tok.body.access_token)).statusCode, 200);
+      const ref = await call("POST", "/oauth/token", {
+        form: { grant_type: "refresh_token", refresh_token: tok.body.refresh_token, client_id: id, resource: RESOURCE },
+      });
+      assert.equal(ref.status, 200, JSON.stringify(ref.body));
+    }
+    const device = await call("POST", "/oauth/token", { form: { grant_type: deviceCode, device_code: "x", client_id: id } });
+    assert.equal(device.status, 400);
+    assert.equal(device.body.error, "unsupported_grant_type");
+  });
+
+  test("DCR: desteklenmeyen ek izin türü kaydı engellemez, yanıtta verilmez", async () => {
+    const res = await call("POST", "/oauth/register", {
+      body: {
+        redirect_uris: ["http://127.0.0.1:33418/"],
+        grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+      },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.deepEqual(res.body.grant_types, ["authorization_code", "refresh_token"]);
+  });
+
   test("DCR istemcileri (Claude Code, geri döngü) CIMD ilanından sonra da değişmeden çalışır", async () => {
     const clientId = await dcr("Claude Code", "http://127.0.0.1:33418/callback");
     const c = await authorizeAndApprove(clientId, "http://127.0.0.1:40001/callback", RESOURCE);

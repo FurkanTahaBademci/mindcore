@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "mindcore": {
+      "type": "http",
+      "url": "https://mindcore.oynasakya.com/mcp"
+    }
+  }
+}

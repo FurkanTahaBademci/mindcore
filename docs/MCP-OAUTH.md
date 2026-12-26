@@ -80,7 +80,8 @@ draft-ietf-oauth-client-id-metadata-document (MCP 2025-11-25 ve sonrası). `clie
   yalnızca `application/json`, ortam vekil ayarları kullanılmaz (`agent: false`).
 - **Belge:** `client_id` adresle birebir aynı; `redirect_uris` 1-10 adres ve DCR ile aynı kurallar
   (`redirectUriProblem`); `token_endpoint_auth_method` yoksa ya da `none`; `client_secret` yok; `grant_types`
-  ⊆ {authorization_code, refresh_token}; `response_types` = code. `client_name` yoksa alan adı gösterilir.
+  `authorization_code`, `response_types` `code` içermeli. Belgedeki diğer türler (ör. VS Code'un `device_code`'u)
+  yok sayılır ve verilmez. `client_name` yoksa alan adı gösterilir.
 - **Önbellek:** bellek içi LRU (500 belge), ömür `Cache-Control: max-age` ile [5 dk, 24 sa] aralığında
   (yoksa 1 sa; `no-store`/`no-cache` → 5 dk). Aynı adres için eşzamanlı alımlar birleşir.
 - **Hız sınırı:** önbellekte olmayan alım için alan adı başına 10 dakikada 20, toplamda 300 (başarısızlar da sayılır).
@@ -114,7 +115,8 @@ Testler: `apps/api/src/lib/cimd.test.ts` (SSRF, doğrulama, önbellek), `apps/ap
 ## Panelde tek tıkla kurulum düğmeleri
 
 - **Cursor**: resmî MCP kurulum derin bağlantısı (biçimi Cursor belgelerinden doğrulanmalı), yapılandırma `{ "url": "<PUBLIC_URL>/mcp" }`.
-- **VS Code**: resmî `vscode:mcp/install?…` bağlantısı (biçimi VS Code belgelerinden doğrulanmalı), `{ "name": "mindcore", "type": "http", "url": "<PUBLIC_URL>/mcp" }`.
+- **VS Code**: `vscode:mcp/install?…` bağlantısı, `{ "name": "mindcore", "type": "http", "url": "<PUBLIC_URL>/mcp" }`. VS Code CIMD belgesi
+  yayımlar (`https://vscode.dev/oauth/client-metadata.json`); adımlar ve sorun giderme: `plugins/vscode/README.md`.
 - **Claude Code**: kopyalanacak komut `claude mcp add --transport http mindcore <PUBLIC_URL>/mcp` (ardından `/mcp` ile tarayıcıda onay).
 - **Antigravity**: `agy mcp add --type http mindcore <PUBLIC_URL>/mcp` ya da `mcp_config.json`
   (`{ "mcpServers": { "mindcore": { "serverUrl": "<PUBLIC_URL>/mcp" } } }`); IDE/Uygulama/CLI sekmeleri ve kod yapıştırma adımı.
