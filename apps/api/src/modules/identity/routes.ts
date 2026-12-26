@@ -6,6 +6,8 @@ import { requireSession } from "../../auth.ts";
 import type { Deps } from "../../deps.ts";
 import { identityService } from "./service.ts";
 
+const InviteParams = z.object({ id: z.uuid(), inviteId: z.uuid() });
+
 export const identityModule =
   (deps: Deps): FastifyPluginAsync =>
   async (app) => {
@@ -17,9 +19,29 @@ export const identityModule =
       reply.status(201).send(await svc.createOrg(req.auth.access, parse(CreateOrgInput, req.body))),
     );
     app.get("/v1/orgs/:id/members", (req) => svc.listMembers(req.auth.access, parse(IdParam, req.params).id));
-    app.post("/v1/orgs/:id/members", (req) =>
-      svc.addMember(req.auth.access, parse(IdParam, req.params).id, parse(AddOrgMemberInput, req.body)),
-    );
+    // Davet ve yanıtı yalnızca web oturumuyla: sızan bir API anahtarı ne birini içeri alabilir
+    // ne de sahibinin yerine bir organizasyona katılabilir (403 session_required).
+    app.post("/v1/orgs/:id/members", async (req) => {
+      requireSession(req);
+      return svc.inviteMember(req.auth.access, parse(IdParam, req.params).id, parse(AddOrgMemberInput, req.body));
+    });
+    app.get("/v1/orgs/:id/invites", (req) => svc.listOrgInvites(req.auth.access, parse(IdParam, req.params).id));
+    app.delete("/v1/orgs/:id/invites/:inviteId", async (req, reply) => {
+      requireSession(req);
+      const { id, inviteId } = parse(InviteParams, req.params);
+      await svc.cancelInvite(req.auth.access, id, inviteId);
+      return reply.status(204).send();
+    });
+    app.get("/v1/me/invites", (req) => svc.myInvites(req.auth.access));
+    app.post("/v1/me/invites/:id/accept", async (req) => {
+      requireSession(req);
+      return svc.acceptInvite(req.auth.access, parse(IdParam, req.params).id);
+    });
+    app.delete("/v1/me/invites/:id", async (req, reply) => {
+      requireSession(req);
+      await svc.declineInvite(req.auth.access, parse(IdParam, req.params).id);
+      return reply.status(204).send();
+    });
     app.get("/v1/orgs/:id/teams", (req) => svc.listTeams(req.auth.access, parse(IdParam, req.params).id));
 
     app.post("/v1/teams", async (req, reply) =>

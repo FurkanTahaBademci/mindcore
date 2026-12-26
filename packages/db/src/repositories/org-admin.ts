@@ -6,7 +6,7 @@ import type { Org, Team } from "./orgs.ts";
 type Tx = pg.PoolClient;
 
 /** fn hata atarsa her şey geri alınır. İçeride yalnızca verilen istemci kullanılmalı (havuz 1 olabilir). */
-async function inTransaction<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");

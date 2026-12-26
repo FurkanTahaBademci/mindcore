@@ -628,7 +628,7 @@ describe("güvenlik sertleştirmeleri", () => {
     const pending = await call("POST", `/v1/orgs/${org.id}/members`, { cookie: admin, body: { email: "bekleyen@ornek.com" } });
     assert.equal(missing.status, 404);
     assert.deepEqual(missing.body, pending.body);
-    assert.equal(missing.body.message, "Kullanıcı eklenemedi");
+    assert.equal(missing.body.message, "Kullanıcı davet edilemedi");
     assert.equal(
       (await call("POST", `/v1/orgs/${org.id}/members`, { cookie: admin, body: { email: "veli@ornek.com" } })).status,
       200,

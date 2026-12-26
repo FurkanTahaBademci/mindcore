@@ -115,8 +115,8 @@ E-posta gönderimi yok: admin bağlantıyı panelden kopyalayıp iletir.
 
 ## Mevcut uçlarda değişiklik
 
-- `POST /v1/orgs/:id/members` (org owner/admin): kullanıcı yoksa ya da etkin değilse (davetli/askıda) aynı yanıt
-  `404 not_found` "Kullanıcı eklenemedi" döner; e-postanın kayıtlı olup olmadığı yanıttan ayırt edilemez.
+- `POST /v1/orgs/:id/members` (org owner/admin, web oturumu) üye eklemez, davet açar (`docs/TEAMS.md`). Kullanıcı yoksa ya da etkin değilse (davetli/askıda) aynı yanıt
+  `404 not_found` "Kullanıcı davet edilemedi" döner; e-postanın kayıtlı olup olmadığı yanıttan ayırt edilemez.
   Kişi zaten üyeyse `409 conflict` döner ve rolü değişmez; rol değişikliği `PATCH /v1/orgs/:id/members/:userId` iledir.
 - Ortak çalışma uçları: `docs/TEAMS.md`, `docs/SHARING.md`, `docs/TASKS.md`.
 - Eşleşmeyen rota: `404 { error: "not_found", message: "Bulunamadı" }`.

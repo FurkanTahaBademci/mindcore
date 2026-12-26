@@ -7,7 +7,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
-import { createPool, createUser, createWebSession, insertApiKey, migrate, type Db } from "@mindcore/db";
+import { addOrgMember, createPool, createUser, createWebSession, insertApiKey, migrate, type Db } from "@mindcore/db";
 import { startLiteServer } from "../../../packages/db/src/lite-server.ts";
 import { generateApiKey } from "./lib/api-keys.ts";
 import { generateToken } from "./lib/session-cookie.ts";
@@ -111,11 +111,9 @@ before(async () => {
   }
   ids.org = (await call("ali", "POST", "/v1/orgs", { name: "Acme", slug: "acme" })).body.id;
   ids.otherOrg = (await call("mehmet", "POST", "/v1/orgs", { name: "Beta", slug: "beta" })).body.id;
-  for (const who of ["ayse", "can"]) {
-    await call("ali", "POST", `/v1/orgs/${ids.org}/members`, { email: `${who}@ornek.com` });
-  }
+  for (const who of ["ayse", "can"]) await addOrgMember(db, ids.org!, ids[who]!, "member");
   // Ali iki organizasyonda: Beta'daki ekibi Acme kaydı için kullanılamamalı.
-  await call("mehmet", "POST", `/v1/orgs/${ids.otherOrg}/members`, { email: "ali@ornek.com" });
+  await addOrgMember(db, ids.otherOrg!, ids.ali!, "member");
   ids.team = (await call("ali", "POST", "/v1/teams", { orgId: ids.org, name: "Backend" })).body.id;
   await call("ali", "POST", `/v1/teams/${ids.team}/members`, { userId: ids.ayse });
   ids.otherTeam = (await call("mehmet", "POST", "/v1/teams", { orgId: ids.otherOrg, name: "Beta ekibi" })).body.id;

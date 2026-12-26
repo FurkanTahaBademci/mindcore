@@ -39,19 +39,47 @@ export function identityService({ db }: Deps) {
       return repo.listOrgMembers(db, orgId);
     },
 
-    /** Kullanıcı önceden kayıtlı ve etkin olmalı; yeni kişiler yönetim panelinden davet edilir. */
-    async addMember(ctx: AccessContext, orgId: string, input: AddOrgMemberInput) {
+    /**
+     * Üye EKLEMEZ, davet açar: kişi panelde kabul edene kadar üye olmaz ve hiçbir şey görmez.
+     * Kullanıcı önceden kayıtlı ve etkin olmalı; yeni kişiler yönetim panelinden davet edilir.
+     */
+    async inviteMember(ctx: AccessContext, orgId: string, input: AddOrgMemberInput) {
       assertOrgAdmin(ctx, orgId);
       if (input.role === "owner" && ctx.orgs.get(orgId) !== "owner") {
         throw new Forbidden("Yalnızca owner başka bir owner atayabilir");
       }
       // Yanıt "böyle kullanıcı yok" ile "eklenemez" durumlarını ayırmaz (e-posta keşfine karşı);
-      // yalnızca etkin hesaplar eklenebilir.
+      // yalnızca etkin hesaplar davet edilebilir.
       const user = await repo.findUserByEmail(db, input.email);
-      if (!user || user.status !== "active") throw new NotFound("Kullanıcı eklenemedi");
+      if (!user || user.status !== "active") throw new NotFound("Kullanıcı davet edilemedi");
       // Var olan üyenin rolü buradan değişmez: yoksa yönetici, sahibi "ekleyerek" düşürebilirdi.
-      if (!(await repo.addOrgMember(db, orgId, user.id, input.role))) throw new Conflict("Bu kişi zaten üye");
-      return { userId: user.id, role: input.role };
+      if (await repo.isOrgMember(db, orgId, user.id)) throw new Conflict("Bu kişi zaten üye");
+      const id = await repo.createOrgInvite(db, { orgId, userId: user.id, role: input.role, invitedBy: ctx.userId });
+      if (!id) throw new Conflict("Bu kişinin yanıt bekleyen bir daveti var");
+      return { id, status: "invited" as const, role: input.role };
+    },
+
+    async listOrgInvites(ctx: AccessContext, orgId: string) {
+      assertOrgAdmin(ctx, orgId);
+      return repo.listOrgInvites(db, orgId);
+    },
+
+    async cancelInvite(ctx: AccessContext, orgId: string, inviteId: string) {
+      assertOrgAdmin(ctx, orgId);
+      if (!(await repo.cancelOrgInvite(db, orgId, inviteId))) throw new NotFound("Davet bulunamadı");
+    },
+
+    myInvites: (ctx: AccessContext) => repo.listInvitesForUser(db, ctx.userId),
+
+    async acceptInvite(ctx: AccessContext, inviteId: string) {
+      const joined = await repo.acceptOrgInvite(db, ctx.userId, inviteId);
+      if (!joined) throw new NotFound("Davet bulunamadı");
+      if (joined === "invalid") throw new Conflict("Bu davet artık geçerli değil. Yöneticiden yeni davet isteyin.");
+      return joined;
+    },
+
+    async declineInvite(ctx: AccessContext, inviteId: string) {
+      if (!(await repo.declineOrgInvite(db, ctx.userId, inviteId))) throw new NotFound("Davet bulunamadı");
     },
 
     async listTeams(ctx: AccessContext, orgId: string) {

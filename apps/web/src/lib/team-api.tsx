@@ -16,6 +16,24 @@ export interface TeamMember extends Person {
   role: TeamRole;
 }
 
+/** Organizasyonun bekleyen daveti (yönetici görünümü). */
+export interface OrgInvite {
+  id: string;
+  email: string;
+  role: OrgRole;
+  invitedBy: string;
+  createdAt: string;
+}
+
+/** Kullanıcının kendisine gelen davet. */
+export interface MyOrgInvite {
+  id: string;
+  orgName: string;
+  role: OrgRole;
+  invitedBy: { displayName: string; email: string };
+  createdAt: string;
+}
+
 export interface TeamInfo {
   id: string;
   orgId: string;
@@ -31,8 +49,14 @@ export const teamApi = {
   renameOrg: (orgId: string, name: string) => request<Org>("PATCH", org(orgId), { body: { name } }),
 
   members: (orgId: string) => request<OrgMember[]>("GET", `${org(orgId)}/members`),
-  addMember: (orgId: string, email: string, role: OrgRole) =>
-    request<{ userId: string; role: OrgRole }>("POST", `${org(orgId)}/members`, { body: { email, role } }),
+  /** Davet açar; kişi kabul edene kadar üye olmaz. */
+  inviteMember: (orgId: string, email: string, role: OrgRole) =>
+    request<{ id: string; status: "invited"; role: OrgRole }>("POST", `${org(orgId)}/members`, { body: { email, role } }),
+  orgInvites: (orgId: string) => request<OrgInvite[]>("GET", `${org(orgId)}/invites`),
+  cancelInvite: (orgId: string, inviteId: string) => request<void>("DELETE", `${org(orgId)}/invites/${enc(inviteId)}`),
+  myInvites: () => request<MyOrgInvite[]>("GET", "/v1/me/invites"),
+  acceptInvite: (id: string) => request<{ orgId: string; role: OrgRole }>("POST", `/v1/me/invites/${enc(id)}/accept`),
+  declineInvite: (id: string) => request<void>("DELETE", `/v1/me/invites/${enc(id)}`),
   setMemberRole: (orgId: string, userId: string, role: OrgRole) =>
     request<{ userId: string; role: OrgRole }>("PATCH", `${org(orgId)}/members/${enc(userId)}`, { body: { role } }),
   removeMember: (orgId: string, userId: string) => request<void>("DELETE", `${org(orgId)}/members/${enc(userId)}`),

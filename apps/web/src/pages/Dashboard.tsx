@@ -6,6 +6,7 @@ import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { onboardingDismissed } from "../lib/onboarding.tsx";
 import { PageHead } from "../components/Layout.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
+import { MyInvites } from "../components/MyInvites.tsx";
 import { Empty, ErrorState, Icon, Loading } from "../components/ui.tsx";
 
 function Stat({ value, label, sub }: { value: string; label: string; sub?: string }) {
@@ -120,6 +121,7 @@ export function Dashboard() {
   return (
     <div className="page">
       <PageHead title={`Merhaba, ${firstName}`} lede="Hafızanızın durumu ve son eklenen kayıtlar." />
+      <MyInvites />
 
       {overview.state.status === "error" ? (
         <ErrorState message={overview.state.error} onRetry={overview.reload} />

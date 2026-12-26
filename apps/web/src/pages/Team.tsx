@@ -2,10 +2,11 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { ApiError, errorMessage, type Org, type OrgRole } from "../lib/api.tsx";
 import { useAuth, useMe } from "../lib/auth.tsx";
-import { ROLE_LABELS, slugify } from "../lib/format.tsx";
+import { formatRelative, ROLE_LABELS, slugify } from "../lib/format.tsx";
 import { useAsync, useTitle } from "../lib/hooks.tsx";
-import { TEAM_ROLE_LABELS, teamApi, type OrgMember, type TeamInfo, type TeamMember, type TeamRole } from "../lib/team-api.tsx";
+import { TEAM_ROLE_LABELS, teamApi, type OrgInvite, type OrgMember, type TeamInfo, type TeamMember, type TeamRole } from "../lib/team-api.tsx";
 import { PageHead } from "../components/Layout.tsx";
+import { MyInvites } from "../components/MyInvites.tsx";
 import { Alert, Button, ConfirmDialog, Empty, ErrorState, Field, Loading, StatusBadge, useToast } from "../components/ui.tsx";
 
 const ORG_ROLES: OrgRole[] = ["member", "admin", "owner"];
@@ -163,6 +164,8 @@ export function Team() {
         }
       />
 
+      <MyInvites onJoined={select} />
+
       {creating && (
         <section className="section" aria-labelledby="new-org">
           <h2 id="new-org" style={{ fontSize: "var(--step-1)" }}>
@@ -183,7 +186,7 @@ export function Team() {
       {!org ? (
         <div className="card">
           <Empty title="Bir organizasyona üye değilsiniz">
-            Yeni bir organizasyon oluşturabilir ya da yöneticinizden sizi eklemesini isteyebilirsiniz.
+            Yeni bir organizasyon oluşturabilir ya da yöneticinizden davet isteyebilirsiniz. Gelen davetler bu sayfada görünür.
           </Empty>
         </div>
       ) : (
@@ -357,6 +360,10 @@ function MembersSection({
   const toast = useToast();
   const { ask, dialog } = useConfirm();
   const [adding, setAdding] = useState(false);
+  const invites = useAsync<OrgInvite[]>(
+    () => (isAdmin ? teamApi.orgInvites(org.id) : Promise.resolve([])),
+    [org.id, isAdmin],
+  );
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -406,7 +413,7 @@ function MembersSection({
   function askRemove(m: OrgMember) {
     ask({
       title: `${m.displayName} organizasyondan çıkarılsın mı?`,
-      body: "Bu organizasyonun kayıtlarına ve projelerine erişimi hemen biter, ekip üyelikleri de silinir. Paylaştığı kayıtlar organizasyonda kalır. Yeniden eklerseniz ekiplere ayrıca eklemeniz gerekir.",
+      body: "Bu organizasyonun kayıtlarına ve projelerine erişimi hemen biter, ekip üyelikleri de silinir. Paylaştığı kayıtlar organizasyonda kalır. Yeniden davet ederseniz ekiplere ayrıca eklemeniz gerekir.",
       confirm: "Çıkar",
       run: async () => {
         await teamApi.removeMember(org.id, m.id);
@@ -417,10 +424,30 @@ function MembersSection({
     });
   }
 
+  function askCancel(i: OrgInvite) {
+    ask({
+      title: `${i.email} daveti iptal edilsin mi?`,
+      body: "Kişi bu daveti artık kabul edemez. İsterseniz sonra yeniden davet edebilirsiniz.",
+      confirm: "Daveti iptal et",
+      run: async () => {
+        try {
+          await teamApi.cancelInvite(org.id, i.id);
+          toast("Davet iptal edildi");
+        } catch (err) {
+          // Bu arada yanıtlanmış: listeler güncel durumu göstersin.
+          if (!(err instanceof ApiError && err.status === 404)) throw err;
+          toast("Bu davet zaten yanıtlanmış ya da iptal edilmiş");
+          void reload();
+        }
+        invites.setData((xs) => xs.filter((x) => x.id !== i.id));
+      },
+    });
+  }
+
   function askLeave() {
     ask({
       title: `“${org.name}” organizasyonundan ayrılıyor musunuz?`,
-      body: "Buradaki kayıtlara ve projelere, kendi kişisel kayıtlarınız dahil, erişiminiz hemen biter. Kayıtlarınız silinmez ama geri dönmek için bir yöneticinin sizi yeniden eklemesi gerekir.",
+      body: "Buradaki kayıtlara ve projelere, kendi kişisel kayıtlarınız dahil, erişiminiz hemen biter. Kayıtlarınız silinmez ama geri dönmek için bir yöneticinin sizi yeniden davet etmesi gerekir.",
       confirm: "Ayrıl",
       run: async () => {
         await teamApi.removeMember(org.id, me.user.id);
@@ -438,20 +465,20 @@ function MembersSection({
         <h2 id="org-members">Üyeler{list ? ` (${list.length})` : ""}</h2>
         {isAdmin && !adding && list && (
           <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
-            Üye ekle
+            Üye davet et
           </Button>
         )}
       </div>
 
       {adding && list && (
-        <AddMemberForm
+        <InviteForm
           orgId={org.id}
           isOwner={isOwner}
           members={list}
           onClose={() => setAdding(false)}
-          onAdded={() => {
+          onInvited={() => {
             setAdding(false);
-            void reload();
+            void invites.reload();
           }}
         />
       )}
@@ -510,6 +537,33 @@ function MembersSection({
           </ul>
         )}
       </div>
+      {isAdmin && invites.state.status === "error" && (
+        <Alert tone="error">Bekleyen davetler yüklenemedi: {invites.state.error}</Alert>
+      )}
+      {isAdmin && !!invites.state.data?.length && (
+        <>
+          <h3 style={{ fontSize: "var(--step-0)" }}>Yanıt bekleyen davetler ({invites.state.data.length})</h3>
+          <div className="card">
+            <ul className="team-rows">
+              {invites.state.data.map((i) => (
+                <li key={i.id}>
+                  <div className="team-who">
+                    <strong>{i.email}</strong>
+                    <div className="small muted">
+                      {ROLE_LABELS[i.role]} olarak · {i.invitedBy} davet etti · {formatRelative(i.createdAt)}
+                    </div>
+                  </div>
+                  <div className="team-acts">
+                    <Button size="sm" aria-label={`${i.email} davetini iptal et`} onClick={() => askCancel(i)}>
+                      Daveti iptal et
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
       {self && list && list.length > 1 && isLastOwner(self) && (
         <p className="small muted">Tek sahip sizsiniz. Ayrılmak ya da rolünüzü değiştirmek için önce başka birini sahip yapın.</p>
       )}
@@ -518,17 +572,17 @@ function MembersSection({
   );
 }
 
-function AddMemberForm({
+function InviteForm({
   orgId,
   isOwner,
   members,
-  onAdded,
+  onInvited,
   onClose,
 }: {
   orgId: string;
   isOwner: boolean;
   members: OrgMember[];
-  onAdded: () => void;
+  onInvited: () => void;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -541,7 +595,6 @@ function AddMemberForm({
     e.preventDefault();
     const value = email.trim();
     if (!value) return;
-    // Ekleme ucu var olan üyenin rolünü sessizce değiştirir; burada yalnızca yeni kişi eklenir.
     if (members.some((m) => m.email.toLowerCase() === value.toLowerCase())) {
       setError("Bu kişi zaten üye. Rolünü listeden değiştirebilirsiniz.");
       return;
@@ -549,14 +602,14 @@ function AddMemberForm({
     setBusy(true);
     setError(null);
     try {
-      await teamApi.addMember(orgId, value, role);
-      toast("Üye eklendi");
-      onAdded();
+      await teamApi.inviteMember(orgId, value, role);
+      toast("Davet gönderildi");
+      onInvited();
     } catch (err) {
       const refused = err instanceof ApiError && err.status === 404;
       setError(
         refused
-          ? "Kullanıcı eklenemedi. E-postayı ve kişinin etkin bir MINDCORE hesabı olduğunu kontrol edin."
+          ? "Kullanıcı davet edilemedi. E-postayı ve kişinin etkin bir MINDCORE hesabı olduğunu kontrol edin."
           : errorMessage(err),
       );
       setBusy(false);
@@ -568,7 +621,7 @@ function AddMemberForm({
       <div className="form-grid">
         <Field
           label="E-posta"
-          hint="Kişinin etkin bir MINDCORE hesabı olmalı. Hesabı yoksa önce kayıt olmasını isteyin."
+          hint="Kişinin etkin bir MINDCORE hesabı olmalı. Daveti panelinde görür ve kabul edince üye olur; e-posta gönderilmez."
           error={error}
         >
           {(p) => (
@@ -600,7 +653,7 @@ function AddMemberForm({
       </div>
       <div className="form-actions">
         <Button type="submit" variant="primary" loading={busy} disabled={!email.trim()}>
-          Üyeyi ekle
+          Davet et
         </Button>
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           Vazgeç

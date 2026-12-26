@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth.tsx";
 import { useTheme } from "../lib/theme.tsx";
+import { useMyInvites } from "../lib/invites.tsx";
 import { usePendingCount } from "../lib/registration.tsx";
 import { Button, Icon, Logo, type IconName } from "./ui.tsx";
 
@@ -149,6 +150,7 @@ export function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   const pending = usePendingCount(!!user?.isAdmin, location.pathname);
+  const invites = useMyInvites(location.pathname).length;
 
   // Menü kapandıktan sonra odağın gideceği yer. Menü açıkken içerik `inert` olduğundan odak,
   // kapanış işlendikten sonra (aşağıdaki navOpen etkisinde) taşınır.
@@ -211,6 +213,11 @@ export function AppShell() {
             <NavLink key={n.to} to={n.to} end={n.end}>
               <Icon name={n.icon} />
               {n.label}
+              {n.to === "/team" && invites > 0 && (
+                <span className="nav-count" aria-label={`${invites} yanıt bekleyen davet`} title="Yanıt bekleyen davetler">
+                  {invites > 99 ? "99+" : invites}
+                </span>
+              )}
             </NavLink>
           ))}
           {user?.isAdmin && (

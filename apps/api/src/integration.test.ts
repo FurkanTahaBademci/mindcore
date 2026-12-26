@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
 import {
+  addOrgMember,
   createOAuthClient,
   createPool,
   createUser,
@@ -154,7 +155,11 @@ describe("kimlik ve çok kullanıcılı yapı", () => {
       (await call("mehmet", "POST", `/v1/orgs/${ids.org}/members`, { email: "mehmet@ornek.com" })).status,
       403,
     );
-    assert.equal((await call("ali", "POST", `/v1/orgs/${ids.org}/members`, { email: "ayse@ornek.com" })).status, 200);
+    // Davet yalnızca web oturumuyla açılır (kabul akışı: team-management.test.ts)
+    const byKey = await call("ali", "POST", `/v1/orgs/${ids.org}/members`, { email: "ayse@ornek.com" });
+    assert.equal(byKey.status, 403);
+    assert.equal(byKey.body.error, "session_required");
+    assert.equal(await addOrgMember(db, ids.org!, ids.ayse!, "member"), true);
 
     // Sıradan üye (Ayşe) ekip oluşturamaz
     assert.equal((await call("ayse", "POST", "/v1/teams", { orgId: ids.org, name: "Backend" })).status, 403);

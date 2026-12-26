@@ -85,6 +85,15 @@ async function save(who: Person, content: string, scope: "personal" | "team" | "
   return rows[0].id;
 }
 
+/** Davet eder ve davet id'sini döner; üyelik ancak acceptInvite ile açılır. */
+async function invite(by: Person, who: Person, role?: string, orgId = org): Promise<string> {
+  const res = await as(by, "POST", `/v1/orgs/${orgId}/members`, { email: `${who}@ornek.com`, ...(role ? { role } : {}) });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.status, "invited");
+  return res.body.id;
+}
+const accept = (who: Person, inviteId: string) => as(who, "POST", `/v1/me/invites/${inviteId}/accept`);
+
 const canRead = async (who: Person, memoryId: string) => {
   const { status } = await as(who, "GET", `/v1/memories/${memoryId}`);
   assert.ok(status === 200 || status === 404, String(status));
@@ -207,6 +216,88 @@ describe("organizasyon yetkileri", () => {
   });
 });
 
+describe("üyelik daveti: kişi kabul etmeden üye olmaz", () => {
+  const invitesOf = async (who: Person): Promise<{ id: string; orgName: string; role: string }[]> =>
+    (await as(who, "GET", "/v1/me/invites")).body;
+
+  test("davet edilen, kabul edene kadar üye değildir ve hiçbir şey göremez", async () => {
+    const note = await save("sahip", "davet notu", "org");
+    const id = await invite("yonetici", "yabanci", "admin");
+    assert.equal(await roleOf("yabanci"), undefined);
+    assert.equal(await canRead("yabanci", note), false);
+    assert.equal((await as("yabanci", "GET", `/v1/orgs/${org}/members`)).status, 403);
+    const inTeam = await as("sahip", "POST", `/v1/teams/${team}/members`, { userId: ids.yabanci });
+    assert.equal(inTeam.status, 400);
+
+    const mine = (await invitesOf("yabanci")).find((i) => i.id === id);
+    assert.equal(mine?.orgName, "Deneme");
+    assert.equal(mine?.role, "admin");
+
+    const joined = await accept("yabanci", id);
+    assert.deepEqual(joined.body, { orgId: org, role: "admin" });
+    assert.equal(await roleOf("yabanci"), "admin");
+    assert.equal(await canRead("yabanci", note), true);
+    assert.equal((await accept("yabanci", id)).status, 404);
+  });
+
+  test("reddedilen davet üyelik açmaz, sonra yeniden davet edilebilir", async () => {
+    const id = await invite("sahip", "yabanci");
+    assert.equal((await as("yabanci", "DELETE", `/v1/me/invites/${id}`)).status, 204);
+    assert.equal((await accept("yabanci", id)).status, 404);
+    assert.equal(await roleOf("yabanci"), undefined);
+    await invite("sahip", "yabanci");
+  });
+
+  test("daveti yalnızca davet edilen yanıtlar; API anahtarı yanıtlayamaz", async () => {
+    const id = await invite("sahip", "yabanci");
+    for (const who of ["sahip", "yonetici", "uye"] as const) {
+      assert.equal((await accept(who, id)).status, 404);
+      assert.equal((await as(who, "DELETE", `/v1/me/invites/${id}`)).status, 404);
+    }
+    const byKey = await withKey("yabanci", "POST", `/v1/me/invites/${id}/accept`);
+    assert.equal(byKey.status, 403);
+    assert.equal(byKey.body.error, "session_required");
+    assert.equal(await roleOf("yabanci"), undefined);
+  });
+
+  test("yönetici bekleyenleri görür ve iptal eder; üye ve başka organizasyonun sahibi yapamaz", async () => {
+    const id = await invite("sahip", "yabanci");
+    const url = `/v1/orgs/${org}/invites`;
+    const list = await as("yonetici", "GET", url);
+    assert.deepEqual(list.body.map((i: { id: string; email: string }) => [i.id, i.email]), [[id, "yabanci@ornek.com"]]);
+    assert.equal((await as("uye", "GET", url)).status, 403);
+    assert.equal((await as("uye", "DELETE", `${url}/${id}`)).status, 403);
+    assert.equal((await as("yabanci", "DELETE", `/v1/orgs/${otherOrg}/invites/${id}`)).status, 404);
+    assert.equal((await as("yonetici", "DELETE", `${url}/${id}`)).status, 204);
+    assert.equal((await accept("yabanci", id)).status, 404);
+  });
+
+  test("bekleyen davet ikinci kez açılamaz; üye davet edemez, yönetici sahip davet edemez", async () => {
+    await invite("sahip", "yabanci");
+    const url = `/v1/orgs/${org}/members`;
+    const again = await as("yonetici", "POST", url, { email: "yabanci@ornek.com", role: "admin" });
+    assert.equal(again.status, 409);
+    assert.equal((await as("uye", "POST", url, { email: "yabanci@ornek.com" })).status, 403);
+    assert.equal((await as("yonetici", "POST", url, { email: "yabanci@ornek.com", role: "owner" })).status, 403);
+  });
+
+  test("davet edenin yetkisi alındıysa davet geçersizdir", async () => {
+    const id = await invite("yonetici", "yabanci", "admin");
+    await as("sahip", "PATCH", memberUrl("yonetici"), { role: "member" });
+    const res = await accept("yabanci", id);
+    assert.equal(res.status, 409);
+    assert.equal(await roleOf("yabanci"), undefined);
+    assert.ok(!(await invitesOf("yabanci")).some((i) => i.id === id));
+  });
+
+  test("aynı davet iki kez aynı anda kabul edilirse biri geçer", async () => {
+    const id = await invite("sahip", "yabanci");
+    const res = await Promise.all([accept("yabanci", id), accept("yabanci", id)]);
+    assert.deepEqual(res.map((r) => r.status).sort(), [200, 404]);
+    assert.equal(await roleOf("yabanci"), "member");
+  });
+});
+
 describe("son sahip koruması", () => {
   test("tek sahip rolünü düşüremez ve ayrılamaz", async () => {
     const demote = await as("sahip", "PATCH", memberUrl("sahip"), { role: "admin" });
@@ -221,17 +312,13 @@ describe("son sahip koruması", () => {
   });
 
   test("üye ekleme ucu var olan üyenin rolünü değiştiremez (yönetici tek sahibi düşüremez)", async () => {
-    for (const post of [as, withKey]) {
-      const res = await post("yonetici", "POST", `/v1/orgs/${org}/members`, { email: "sahip@ornek.com", role: "member" });
-      assert.equal(res.status, 409, JSON.stringify(res.body));
-      assert.equal(await roleOf("sahip"), "owner");
-    }
+    const body = { email: "sahip@ornek.com", role: "member" };
+    assert.equal((await as("yonetici", "POST", `/v1/orgs/${org}/members`, body)).status, 409);
+    assert.equal((await withKey("yonetici", "POST", `/v1/orgs/${org}/members`, body)).body.error, "session_required");
+    assert.equal(await roleOf("sahip"), "owner");
     const demote = await as("sahip", "POST", `/v1/orgs/${org}/members`, { email: "yonetici@ornek.com" });
     assert.equal(demote.status, 409);
     assert.equal(await roleOf("yonetici"), "admin");
-    const added = await as("yonetici", "POST", `/v1/orgs/${org}/members`, { email: "yabanci@ornek.com" });
-    assert.equal(added.status, 200);
-    assert.equal(await roleOf("yabanci"), "member");
   });
 
   test("ikinci sahip varken biri ayrılır, kalan ayrılamaz", async () => {
@@ -277,8 +364,9 @@ describe("üyelikten çıkarma ve hafıza erişimi", () => {
     assert.ok(!me.body.orgs.some((o: { id: string }) => o.id === org));
     assert.ok(!me.body.teams.some((t: { id: string }) => t.id === team));
 
-    const readd = await as("sahip", "POST", `/v1/orgs/${org}/members`, { email: "uye@ornek.com" });
-    assert.equal(readd.status, 200);
+    const readd = await invite("sahip", "uye");
+    assert.equal(await canRead("uye", orgNote), false);
+    assert.equal((await accept("uye", readd)).status, 200);
     assert.equal(await canRead("uye", orgNote), true);
     assert.equal(await canRead("uye", teamNote), false);
     const members = await as("uye", "GET", `/v1/teams/${team}/members`);

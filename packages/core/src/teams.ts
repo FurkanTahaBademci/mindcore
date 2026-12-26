@@ -22,3 +22,22 @@ export interface TeamMember {
   status: string;
   role: TeamRole;
 }
+
+/** GET /v1/orgs/:id/invites satırı: organizasyonun bekleyen daveti. */
+export interface OrgInvite {
+  id: string;
+  email: string;
+  role: OrgRole;
+  /** Davet edenin adı. */
+  invitedBy: string;
+  createdAt: string;
+}
+
+/** GET /v1/me/invites satırı: kullanıcının kendisine gelen davet. */
+export interface MyOrgInvite {
+  id: string;
+  orgName: string;
+  role: OrgRole;
+  invitedBy: { displayName: string; email: string };
+  createdAt: string;
+}
