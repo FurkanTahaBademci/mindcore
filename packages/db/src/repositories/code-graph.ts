@@ -22,7 +22,7 @@ export interface CodeSnapshot {
   communityCount: number;
   stats: Record<string, unknown>;
   summary: Record<string, unknown>;
-  createdBy: string | null;
+  createdBy: string;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
@@ -187,30 +187,62 @@ export async function getSnapshot(db: Db, id: string): Promise<CodeSnapshot | nu
   return rows[0] ? mapSnapshot(rows[0]) : null;
 }
 
-/** Aktif (hazır) snapshot. */
-export async function getActiveSnapshot(db: Db, projectId: string): Promise<CodeSnapshot | null> {
-  const { rows } = await db.query(
-    `SELECT s.* FROM code_graph_active a JOIN code_graph_snapshots s ON s.id = a.snapshot_id
-     WHERE a.project_id = $1 AND s.status = 'ready'`,
-    [projectId],
-  );
-  return rows[0] ? mapSnapshot(rows[0]) : null;
+/** Bir kişinin projedeki hazır grafiği; `shared` ise organizasyonun tüm üyeleri görür. */
+export interface ActiveGraph extends CodeSnapshot {
+  ownerName: string;
+  shared: boolean;
 }
 
-/** Aktif olmayan en yeni snapshot (işleniyor ya da başarısız). */
-export async function getLatestPendingSnapshot(db: Db, projectId: string): Promise<CodeSnapshot | null> {
+/**
+ * Kullanıcının görebildiği hazır grafikler: kendi grafiği (varsa hep ilk sırada) ve üyelere
+ * açılmış olanlar (en yeni önce). Sahibi organizasyondan ayrılmışsa paylaşımı geçersizdir.
+ * Projeye erişim denetimi çağırandadır.
+ */
+export async function listVisibleGraphs(db: Db, projectId: string, userId: string): Promise<ActiveGraph[]> {
+  const { rows } = await db.query(
+    `SELECT s.*, a.shared, u.display_name AS owner_name
+     FROM code_graph_active a
+     JOIN code_graph_snapshots s ON s.id = a.snapshot_id
+     JOIN projects p ON p.id = a.project_id
+     JOIN users u ON u.id = a.user_id
+     WHERE a.project_id = $1 AND s.status = 'ready'
+       AND (a.user_id = $2 OR (a.shared AND EXISTS (
+             SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = a.user_id)))
+     ORDER BY (a.user_id = $2) DESC, a.activated_at DESC, a.user_id`,
+    [projectId, userId],
+  );
+  return rows.map((r) => ({ ...mapSnapshot(r), ownerName: r.owner_name, shared: r.shared }));
+}
+
+/** Projedeki tüm hazır grafiklerin kimlikleri (yalnız arka plan bağlama işi; kullanıcıya gösterilmez). */
+export async function listActiveSnapshotIds(db: Db, projectId: string): Promise<string[]> {
+  const { rows } = await db.query("SELECT snapshot_id FROM code_graph_active WHERE project_id = $1", [projectId]);
+  return rows.map((r) => r.snapshot_id);
+}
+
+/** Kullanıcının kendi hazır grafiğini üyelere açar/kapatır; grafiği yoksa false. */
+export async function setGraphShared(db: Db, projectId: string, userId: string, shared: boolean): Promise<boolean> {
+  const { rowCount } = await db.query(
+    "UPDATE code_graph_active SET shared = $3 WHERE project_id = $1 AND user_id = $2",
+    [projectId, userId, shared],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Kullanıcının aktif olmayan en yeni snapshot'ı (işleniyor ya da başarısız). */
+export async function getLatestPendingSnapshot(db: Db, projectId: string, userId: string): Promise<CodeSnapshot | null> {
   const { rows } = await db.query(
     `SELECT s.* FROM code_graph_snapshots s
-     WHERE s.project_id = $1 AND NOT EXISTS (SELECT 1 FROM code_graph_active a WHERE a.snapshot_id = s.id)
+     WHERE s.project_id = $1 AND s.created_by = $2 AND NOT EXISTS (SELECT 1 FROM code_graph_active a WHERE a.snapshot_id = s.id)
      ORDER BY s.created_at DESC LIMIT 1`,
-    [projectId],
+    [projectId, userId],
   );
   return rows[0] ? mapSnapshot(rows[0]) : null;
 }
 
 /**
- * Yeni snapshot açar. Proje başına en fazla 2 snapshot: aktif olmayanlar (eski başarısızlar vb.)
- * önce silinir. Projede işlenmekte olan bir snapshot varsa null döner (çağıran 409 verir).
+ * Yeni snapshot açar. Projede kişi başına en fazla 2 snapshot: kişinin aktif olmayanları (eski
+ * başarısızlar vb.) önce silinir. İşlenmekte olan yüklemesi varsa null döner (çağıran 409 verir).
  */
 export async function createSnapshot(
   db: Db,
@@ -222,18 +254,18 @@ export async function createSnapshot(
     // Aynı projede eşzamanlı iki complete yarışmasın.
     await client.query("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE", [input.projectId]);
     const busy = await client.query(
-      `SELECT 1 FROM code_graph_snapshots WHERE project_id = $1 AND status IN ('pending','processing')
+      `SELECT 1 FROM code_graph_snapshots WHERE project_id = $1 AND created_by = $2 AND status IN ('pending','processing')
        AND created_at > now() - interval '2 hours'`,
-      [input.projectId],
+      [input.projectId, input.createdBy],
     );
     if (busy.rows.length > 0) {
       await client.query("ROLLBACK");
       return null;
     }
     await client.query(
-      `DELETE FROM code_graph_snapshots s WHERE s.project_id = $1
+      `DELETE FROM code_graph_snapshots s WHERE s.project_id = $1 AND s.created_by = $2
        AND NOT EXISTS (SELECT 1 FROM code_graph_active a WHERE a.snapshot_id = s.id)`,
-      [input.projectId],
+      [input.projectId, input.createdBy],
     );
     const { rows } = await client.query(
       `INSERT INTO code_graph_snapshots(project_id, created_by, has_graph, has_source, commit_sha)
@@ -304,19 +336,22 @@ export async function clearSnapshotData(db: Db, id: string): Promise<void> {
 }
 
 /**
- * Snapshot'ı hazır işaretler ve projenin aktif snapshot'ını atomik olarak değiştirir; önceki
- * aktif snapshot aynı işlemde silinir (verisi CASCADE ile).
+ * Snapshot'ı hazır işaretler ve yükleyenin aktif snapshot'ını atomik olarak değiştirir; önceki
+ * aktif snapshot aynı işlemde silinir (verisi CASCADE ile). Paylaşım ayarı korunur.
  */
-export async function activateSnapshot(db: Db, projectId: string, snapshotId: string): Promise<void> {
+export async function activateSnapshot(db: Db, projectId: string, userId: string, snapshotId: string): Promise<void> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
     await client.query("UPDATE code_graph_snapshots SET status = 'ready', finished_at = now() WHERE id = $1", [snapshotId]);
-    const prev = await client.query("SELECT snapshot_id FROM code_graph_active WHERE project_id = $1 FOR UPDATE", [projectId]);
+    const prev = await client.query("SELECT snapshot_id FROM code_graph_active WHERE project_id = $1 AND user_id = $2 FOR UPDATE", [
+      projectId,
+      userId,
+    ]);
     await client.query(
-      `INSERT INTO code_graph_active(project_id, snapshot_id) VALUES ($1, $2)
-       ON CONFLICT (project_id) DO UPDATE SET snapshot_id = EXCLUDED.snapshot_id, activated_at = now()`,
-      [projectId, snapshotId],
+      `INSERT INTO code_graph_active(project_id, user_id, snapshot_id) VALUES ($1, $2, $3)
+       ON CONFLICT (project_id, user_id) DO UPDATE SET snapshot_id = EXCLUDED.snapshot_id, activated_at = now()`,
+      [projectId, userId, snapshotId],
     );
     const old = prev.rows[0]?.snapshot_id as string | undefined;
     if (old && old !== snapshotId) await client.query("DELETE FROM code_graph_snapshots WHERE id = $1", [old]);
@@ -329,8 +364,12 @@ export async function activateSnapshot(db: Db, projectId: string, snapshotId: st
   }
 }
 
-export async function deleteProjectGraph(db: Db, projectId: string): Promise<number> {
-  const { rowCount } = await db.query("DELETE FROM code_graph_snapshots WHERE project_id = $1", [projectId]);
+/** Kullanıcının projedeki grafiğini (paylaşımıyla birlikte) siler; başkalarınınkine dokunmaz. */
+export async function deleteOwnGraph(db: Db, projectId: string, userId: string): Promise<number> {
+  const { rowCount } = await db.query("DELETE FROM code_graph_snapshots WHERE project_id = $1 AND created_by = $2", [
+    projectId,
+    userId,
+  ]);
   return rowCount ?? 0;
 }
 

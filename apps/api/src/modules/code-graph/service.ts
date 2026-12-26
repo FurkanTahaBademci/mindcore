@@ -82,15 +82,14 @@ export function codeGraphService(deps: Deps) {
 
   const readable = (ctx: AccessContext, projectId: string) => projects.getAccessible(ctx, projectId);
 
-  async function canManage(ctx: AccessContext, project: repo.Project): Promise<boolean> {
-    const role = ctx.orgs.get(project.orgId);
-    if (role === "owner" || role === "admin") return true;
-    const { rows } = await db.query("SELECT created_by FROM projects WHERE id = $1", [project.id]);
-    return rows[0]?.created_by === ctx.userId;
-  }
-
-  async function active(projectId: string) {
-    const snap = await repo.getActiveSnapshot(db, projectId);
+  /**
+   * Kullanıcının görebildiği grafik: `owner` verilirse onunki (açılmamışsa 404; varlığı açığa
+   * çıkarılmaz), verilmezse kendi grafiği, o da yoksa üyelere açılmış en yeni grafik.
+   */
+  async function active(ctx: AccessContext, projectId: string, owner?: string) {
+    await readable(ctx, projectId);
+    const graphs = await repo.listVisibleGraphs(db, projectId, ctx.userId);
+    const snap = owner ? graphs.find((g) => g.createdBy === owner) : graphs[0];
     if (!snap) throw new NotFound("Bu projede kod grafiği yok. Yüklemek için: mindcore graph push (ya da MCP prepare_graph_upload)");
     return snap;
   }
@@ -127,10 +126,10 @@ export function codeGraphService(deps: Deps) {
       }
       stats.durationMs = Date.now() - started;
       await repo.updateSnapshot(db, snapshot.id, { ...patch, stats });
-      await repo.activateSnapshot(db, snapshot.projectId, snapshot.id);
+      await repo.activateSnapshot(db, snapshot.projectId, snapshot.createdBy, snapshot.id);
       log?.info({ snapshotId: snapshot.id, ...stats }, "kod grafiği hazır");
       try {
-        await linkMemoriesToCode(db, snapshot.projectId);
+        await linkMemoriesToCode(db, snapshot.projectId, snapshot.id);
       } catch (err) {
         log?.error({ err }, "hafıza-kod bağlama başarısız");
       }
@@ -286,13 +285,17 @@ export function codeGraphService(deps: Deps) {
       };
     },
 
-    /** Panel özeti. Grafik hiç yüklenmemişse 404. */
-    async summary(ctx: AccessContext, projectId: string) {
-      const project = await readable(ctx, projectId);
-      const [act, pending] = await Promise.all([
-        repo.getActiveSnapshot(db, projectId),
-        repo.getLatestPendingSnapshot(db, projectId),
+    /** Panel özeti. Kullanıcının görebildiği grafik yoksa 404. */
+    async summary(ctx: AccessContext, projectId: string, owner?: string) {
+      await readable(ctx, projectId);
+      const [graphs, ownPending] = await Promise.all([
+        repo.listVisibleGraphs(db, projectId, ctx.userId),
+        repo.getLatestPendingSnapshot(db, projectId, ctx.userId),
       ]);
+      const act = owner ? graphs.find((g) => g.createdBy === owner) : graphs[0];
+      // Başkasının grafiğine bakarken kendi yüklemesinin durumu karışmaz.
+      const pending = owner && owner !== ctx.userId ? null : ownPending;
+      const mine = (act?.createdBy ?? ctx.userId) === ctx.userId;
       if (!act && !pending) throw new NotFound("Bu projede kod grafiği yok");
       const sum = (act?.summary ?? {}) as {
         hubs?: Array<{ nodeId: string; label: string; kind: string | null; file: string | null; line: number | null; degree: number; community: number | null }>;
@@ -315,7 +318,17 @@ export function codeGraphService(deps: Deps) {
         processedAt: act?.finishedAt ?? null,
         hasGraph: act?.hasGraph ?? false,
         hasSource: act?.hasSource ?? false,
-        canManage: await canManage(ctx, project),
+        canManage: mine,
+        mine,
+        shared: act?.shared ?? false,
+        ownerName: act?.ownerName ?? null,
+        graphs: graphs.map((g) => ({
+          ownerId: g.createdBy,
+          ownerName: g.ownerName,
+          mine: g.createdBy === ctx.userId,
+          shared: g.shared,
+          uploadedAt: g.createdAt,
+        })),
         topHubs: (sum.hubs ?? []).map((h) => ({
           id: h.nodeId,
           label: h.label,
@@ -341,32 +354,36 @@ export function codeGraphService(deps: Deps) {
       };
     },
 
-    /** Aktif ve (varsa) işlenen/başarısız son snapshot. */
+    /** Kendi grafiğini organizasyon üyelerine açar ya da yeniden yalnız kendine kapatır. */
+    async setShared(ctx: AccessContext, projectId: string, shared: boolean) {
+      await readable(ctx, projectId);
+      if (!(await repo.setGraphShared(db, projectId, ctx.userId, shared))) {
+        throw new NotFound("Bu projede size ait hazır bir kod grafiği yok");
+      }
+      return { shared };
+    },
+
+    /** Kullanıcının gördüğü hazır grafik ve (varsa) kendi işlenen/başarısız son yüklemesi. */
     async snapshots(ctx: AccessContext, projectId: string) {
       await readable(ctx, projectId);
-      const [act, pending] = await Promise.all([
-        repo.getActiveSnapshot(db, projectId),
-        repo.getLatestPendingSnapshot(db, projectId),
+      const [graphs, pending] = await Promise.all([
+        repo.listVisibleGraphs(db, projectId, ctx.userId),
+        repo.getLatestPendingSnapshot(db, projectId, ctx.userId),
       ]);
-      return { active: act, pending };
+      return { active: graphs[0] ?? null, pending };
     },
 
-    /** Aktif snapshot (yoksa 404) — MCP araçları. */
-    async requireActive(ctx: AccessContext, projectId: string) {
-      await readable(ctx, projectId);
-      return active(projectId);
-    },
+    /** Kullanıcının gördüğü hazır grafik (yoksa 404) — MCP araçları. */
+    requireActive: (ctx: AccessContext, projectId: string) => active(ctx, projectId),
 
-    async search(ctx: AccessContext, projectId: string, q: string, limit: number, kind?: string) {
-      await readable(ctx, projectId);
-      const snap = await active(projectId);
+    async search(ctx: AccessContext, projectId: string, q: string, limit: number, kind?: string, owner?: string) {
+      const snap = await active(ctx, projectId, owner);
       return searchNodes(db, snap.id, q, limit, kind);
     },
 
     /** Paneldeki harita: en bağlantılı düğümler ve aralarındaki bağlantılar (uçlar `nodes` sırasıdır). */
-    async map(ctx: AccessContext, projectId: string, opts: { limit: number; community?: number }) {
-      await readable(ctx, projectId);
-      const snap = await active(projectId);
+    async map(ctx: AccessContext, projectId: string, opts: { limit: number; community?: number; owner?: string }) {
+      const snap = await active(ctx, projectId, opts.owner);
       const { nodes, total } = await repo.getTopCodeNodes(db, snap.id, opts);
       const place = new Map(nodes.map((n, i) => [n.idx, i]));
       const edges = await repo.getEdgesAmong(db, snap.id, [...place.keys()], MAP_MAX_EDGES);
@@ -378,27 +395,24 @@ export function codeGraphService(deps: Deps) {
       };
     },
 
-    async nodeDetail(ctx: AccessContext, projectId: string, ref: string, neighborLimit = 50) {
-      await readable(ctx, projectId);
-      const snap = await active(projectId);
+    async nodeDetail(ctx: AccessContext, projectId: string, ref: string, neighborLimit = 50, owner?: string) {
+      const snap = await active(ctx, projectId, owner);
       const found = await repo.findCodeNodes(db, snap.id, ref, 2);
       if (found.length !== 1) throw new NotFound("Düğüm bulunamadı");
       return describeNode(deps, ctx, projectId, snap.id, found[0]!, neighborLimit);
     },
 
-    async readFile(ctx: AccessContext, projectId: string, path: string, from?: number, to?: number, maxLines = 2000) {
-      await readable(ctx, projectId);
-      const snap = await active(projectId);
-      return readFileFrom(db, snap, path, from, to, maxLines);
+    async readFile(ctx: AccessContext, projectId: string, path: string, from?: number, to?: number, owner?: string) {
+      const snap = await active(ctx, projectId, owner);
+      return readFileFrom(db, snap, path, from, to, 2000);
     },
 
     async grep(
       ctx: AccessContext,
       projectId: string,
-      q: { pattern: string; regex?: boolean; caseSensitive?: boolean; path?: string; limit: number },
+      q: { pattern: string; regex?: boolean; caseSensitive?: boolean; path?: string; limit: number; owner?: string },
     ) {
-      await readable(ctx, projectId);
-      const snap = await active(projectId);
+      const snap = await active(ctx, projectId, q.owner);
       if (!snap.hasSource) throw new NotFound("Bu grafikle kaynak kod yüklenmedi");
       if (q.regex) {
         try {
@@ -431,10 +445,12 @@ export function codeGraphService(deps: Deps) {
       }
     },
 
+    /** Yalnız kendi grafiğini siler; başkasının paylaştığı grafiğe dokunulamaz. */
     async remove(ctx: AccessContext, projectId: string) {
-      const project = await readable(ctx, projectId);
-      if (!(await canManage(ctx, project))) throw new Forbidden("Grafiği yalnızca proje yöneticisi silebilir");
-      await repo.deleteProjectGraph(db, projectId);
+      await readable(ctx, projectId);
+      if ((await repo.deleteOwnGraph(db, projectId, ctx.userId)) === 0) {
+        throw new NotFound("Bu projede size ait bir kod grafiği yok");
+      }
     },
   };
 }

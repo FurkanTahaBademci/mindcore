@@ -36,7 +36,7 @@ function loadIndex(db: Db, snapshotId: string): Promise<LinkIndex> {
     p.catch(() => cache.delete(snapshotId));
     cache.set(snapshotId, p);
     // En son birkaç snapshot'ın indeksi tutulur.
-    while (cache.size > 4) cache.delete(cache.keys().next().value!);
+    while (cache.size > 8) cache.delete(cache.keys().next().value!);
   }
   return p;
 }
@@ -83,13 +83,17 @@ export function computeLinks(
 }
 
 /**
- * Projenin hafızalarını aktif snapshot'a bağlar. memoryIds verilirse yalnızca onlar (yeni kayıt);
- * verilmezse projedeki tüm hafızalar (yükleme sonrası). Grafik yoksa hiçbir şey yapmaz.
+ * Projenin hafızalarını bir grafiğe bağlar. memoryIds verilirse yalnızca onlar (yeni kayıt);
+ * verilmezse projedeki tüm hafızalar (yükleme sonrası). Bağ yalnız node_key taşır; okurken hem
+ * grafiğin hem hafızanın görünürlüğü ayrıca denetlenir.
  */
-export async function linkMemoriesToCode(db: Db, projectId: string, memoryIds?: string[]): Promise<number> {
-  const snap = await repo.getActiveSnapshot(db, projectId);
-  if (!snap) return 0;
-  const index = await loadIndex(db, snap.id);
+export async function linkMemoriesToCode(
+  db: Db,
+  projectId: string,
+  snapshotId: string,
+  memoryIds?: string[],
+): Promise<number> {
+  const index = await loadIndex(db, snapshotId);
   let total = 0;
   let afterId: string | undefined;
   for (;;) {
@@ -109,5 +113,8 @@ export async function linkMemoriesToCode(db: Db, projectId: string, memoryIds?: 
  */
 export function linkNewMemories(db: Db, projectId: string | null | undefined, memoryIds: string[]): void {
   if (!projectId || memoryIds.length === 0) return;
-  void linkMemoriesToCode(db, projectId, memoryIds).catch(() => {});
+  void (async () => {
+    // Her üyenin grafiği ayrı olabilir: kayıt hepsine bağlanır.
+    for (const id of await repo.listActiveSnapshotIds(db, projectId)) await linkMemoriesToCode(db, projectId, id, memoryIds);
+  })().catch(() => {});
 }

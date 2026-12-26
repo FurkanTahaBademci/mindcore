@@ -23,7 +23,7 @@ export async function relatedCodeSection(
   if (maxTokens < 60) return "";
   const tokens = [...new Set(query.match(CODE_TOKEN) ?? [])].filter(looksLikeCode).slice(0, 6);
   if (tokens.length === 0) return "";
-  const snap = await repo.getActiveSnapshot(db, projectId);
+  const [snap] = await repo.listVisibleGraphs(db, projectId, ctx.userId);
   if (!snap) return "";
 
   const picked = new Map<number, repo.CodeNode>();

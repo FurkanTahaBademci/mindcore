@@ -10,6 +10,7 @@ import {
   type CodeFile,
   type CodeHit,
   type GraphNode,
+  type GraphRef,
   type GraphSummary,
   type Neighbor,
   type NodeDetail,
@@ -63,7 +64,7 @@ export function CodeGraphHome() {
     const projects = await api.projects();
     const found = await Promise.all(
       projects.slice(0, 20).map((p) =>
-        graphApi.summary(p.id).then(
+        graphApi.summary({ projectId: p.id }).then(
           (s) => !!s && s.nodeCount > 0,
           () => false,
         ),
@@ -119,6 +120,8 @@ export function CodeGraph() {
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const owner = params.get("owner") ?? undefined;
 
   useTitle(project ? `Kod grafiği · ${project.name}` : "Kod grafiği");
 
@@ -137,12 +140,31 @@ export function CodeGraph() {
   }, []);
 
   const projectId = project?.id ?? id;
+  const graph = useMemo<GraphRef>(() => ({ projectId, owner }), [projectId, owner]);
+
+  /** Başka birinin açtığı grafiğe (ya da kendininkine) geçer; seçili bileşen o grafikte olmayabilir. */
+  const pickOwner = useCallback(
+    (next: string | null) =>
+      setParams(
+        (p) => {
+          const n = new URLSearchParams(p);
+          n.delete("node");
+          if (next) n.set("owner", next);
+          else n.delete("owner");
+          return n;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
 
   const load = useCallback(
     async (signal?: AbortSignal, quiet = false) => {
       if (!quiet) setSummary({ status: "loading" });
       try {
-        const data = await graphApi.summary(projectId, signal);
+        const data = await graphApi.summary(graph, signal);
+        // Sahibi paylaşımı kapatmış: varsayılan grafiğe dön.
+        if (!data && graph.owner) return pickOwner(null);
         setSummary({ status: "ready", data });
       } catch (err) {
         if (isAbort(err)) return;
@@ -151,7 +173,7 @@ export function CodeGraph() {
         setSummary({ status: "error", error: errorMessage(err) });
       }
     },
-    [projectId],
+    [graph, pickOwner],
   );
 
   useEffect(() => {
@@ -181,12 +203,14 @@ export function CodeGraph() {
     try {
       await graphApi.deleteGraph(projectId);
       setConfirm(false);
-      setSummary({ status: "ready", data: null });
       toast("Kod grafiği silindi");
+      // Üyelerden birinin açtığı grafik varsa ona geçilir.
+      if (owner) pickOwner(null);
+      else await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setConfirm(false);
-        toast("Kod grafiğini silme yetkiniz yok. Proje yöneticisine başvurun.");
+        toast("Yalnız kendi grafiğinizi silebilirsiniz.");
       } else setDeleteError(errorMessage(err));
     } finally {
       setDeleting(false);
@@ -251,11 +275,25 @@ export function CodeGraph() {
               üzerinden yanıtlar.
             </p>
           </div>
+          <p className="muted">
+            Yüklediğiniz grafik ve kaynak kod yalnız size görünür; isterseniz sonra organizasyon üyelerine açabilirsiniz.
+          </p>
           <GraphInstall projectSlug={project?.slug} />
         </section>
       ) : (
         <>
           <StatusCard summary={data} />
+          {hasGraph && (
+            <Visibility
+              projectId={projectId}
+              summary={data}
+              owner={owner}
+              onPick={pickOwner}
+              onChanged={(shared) =>
+                setSummary((s) => (s.status === "ready" && s.data ? { ...s, data: { ...s.data, shared } } : s))
+              }
+            />
+          )}
 
           {data.status === "failed" && !hasGraph ? (
             <section className="card card-pad stack" aria-label="Yeniden yükleme">
@@ -270,23 +308,24 @@ export function CodeGraph() {
                 tabs={[
                   { id: "explore", label: "Keşfet" },
                   { id: "code", label: "Kodda ara" },
-                  { id: "upload", label: "Güncelle" },
+                  { id: "upload", label: data.mine ? "Güncelle" : "Grafiğimi yükle" },
                 ]}
               />
               {tab === "explore" &&
                 (hasGraph ? (
-                  <Explore projectId={projectId} summary={data} />
+                  <Explore graph={graph} summary={data} />
                 ) : (
                   <div className="card">
                     <Loading rows={3} label="Grafik işleniyor…" />
                   </div>
                 ))}
-              {tab === "code" && <CodeSearch projectId={projectId} hasSource={data.hasSource} />}
+              {tab === "code" && <CodeSearch graph={graph} hasSource={data.hasSource} />}
               {tab === "upload" && (
                 <section className="card card-pad stack" role="tabpanel" aria-label="Güncelle">
                   <p>
-                    Her yükleme yeni bir anlık görüntü oluşturur; işlem bitince bu sayfa yeni grafiğe geçer. Önceki görüntü
-                    yedek olarak tutulur.
+                    {data.mine
+                      ? "Her yükleme yeni bir anlık görüntü oluşturur ve hazır olunca öncekinin yerini alır. Görünürlük ayarınız değişmez."
+                      : "Yükleyeceğiniz grafik size ait olur ve yalnız size görünür. Şu an baktığınız paylaşılan grafik değişmez."}
                   </p>
                   <GraphInstall projectSlug={project?.slug} />
                 </section>
@@ -308,10 +347,99 @@ export function CodeGraph() {
           setDeleteError(null);
         }}
       >
-        Grafik ve saklanan kaynak kod anlık görüntüsü kalıcı olarak silinir. Hafıza kayıtlarınız silinmez; koda bağlantıları
+        Size ait grafik ve saklanan kaynak kod anlık görüntüsü kalıcı olarak silinir; üyelere açtıysanız onlar da göremez. Hafıza kayıtlarınız silinmez; koda bağlantıları
         yeni bir grafik yüklendiğinde geri gelir.
       </ConfirmDialog>
     </div>
+  );
+}
+
+/* ---------- Görünürlük: kimin grafiği, kim görüyor ---------- */
+
+function Visibility({
+  projectId,
+  summary: s,
+  owner,
+  onPick,
+  onChanged,
+}: {
+  projectId: string;
+  summary: GraphSummary;
+  owner: string | undefined;
+  onPick: (owner: string | null) => void;
+  onChanged: (shared: boolean) => void;
+}) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(shared: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await graphApi.setShared(projectId, shared);
+      setAsking(false);
+      onChanged(shared);
+      toast(shared ? "Grafik üyelere açıldı" : "Grafik artık yalnız size görünüyor");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const name = s.ownerName ?? "Bir üye";
+  const current = owner ?? s.graphs[0]?.ownerId ?? "";
+  return (
+    <section className="card card-pad graph-visibility" aria-label="Görünürlük">
+      <div className="graph-visibility-text">
+        <strong>{!s.mine ? `${name} paylaştı` : s.shared ? "Üyelere açık" : "Yalnız siz görüyorsunuz"}</strong>
+        <span className="muted">
+          {!s.mine
+            ? "Bu grafik size ait değil; yalnız sahibi değiştirebilir ya da kapatabilir."
+            : s.shared
+              ? "Organizasyonun tüm üyeleri bu grafiği ve kaynak kodu görebilir."
+              : "Grafik ve kaynak kod diğer üyelere kapalı."}
+        </span>
+        {error && !asking && <Alert tone="error">{error}</Alert>}
+      </div>
+      {s.graphs.length > 1 && (
+        <select
+          className="select graph-switch"
+          aria-label="Kimin grafiği"
+          value={current}
+          onChange={(e) => onPick(e.target.value === s.graphs[0]?.ownerId ? null : e.target.value)}
+        >
+          {s.graphs.map((g) => (
+            <option key={g.ownerId} value={g.ownerId}>
+              {g.mine ? "Benim grafiğim" : g.ownerName}
+            </option>
+          ))}
+        </select>
+      )}
+      {s.mine && (
+        <Button disabled={busy} onClick={() => (s.shared ? void change(false) : setAsking(true))}>
+          {s.shared ? "Yalnız bana kapat" : "Üyelere aç"}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={asking}
+        title="Grafik üyelere açılsın mı?"
+        confirmLabel="Üyelere aç"
+        tone="primary"
+        busy={busy}
+        error={error}
+        onConfirm={() => void change(true)}
+        onClose={() => {
+          setAsking(false);
+          setError(null);
+        }}
+      >
+        Bu organizasyonun şimdiki ve sonradan katılacak tüm üyeleri grafiği ve birlikte yüklenen kaynak kodu görebilir; bağladıkları
+        yapay zekâ araçları da okuyabilir. Sonraki yüklemeleriniz de açık kalır. İstediğiniz an yeniden kapatabilirsiniz.
+      </ConfirmDialog>
+    </section>
   );
 }
 
@@ -377,7 +505,7 @@ function StatusCard({ summary: s }: { summary: GraphSummary }) {
 
 /* ---------- Keşfet: arama, en bağlantılılar, alt sistemler, ayrıntı ---------- */
 
-function Explore({ projectId, summary }: { projectId: string; summary: GraphSummary }) {
+function Explore({ graph, summary }: { graph: GraphRef; summary: GraphSummary }) {
   const [params, setParams] = useSearchParams();
   const selected = params.get("node");
   const detailRef = useRef<HTMLElement>(null);
@@ -417,7 +545,7 @@ function Explore({ projectId, summary }: { projectId: string; summary: GraphSumm
   return (
     <div className="stack" role="tabpanel" aria-label="Keşfet">
       <GraphMap
-        projectId={projectId}
+        graph={graph}
         version={summary.uploadedAt}
         subsystems={summary.subsystems}
         selected={selected}
@@ -426,7 +554,7 @@ function Explore({ projectId, summary }: { projectId: string; summary: GraphSumm
       />
       <div className="graph-explore">
         <div className="stack graph-side">
-          <NodeSearch projectId={projectId} selected={selected} onSelect={select} hubs={summary.topHubs} />
+          <NodeSearch graph={graph} selected={selected} onSelect={select} hubs={summary.topHubs} />
           {summary.subsystems.length > 0 && (
             <Subsystems items={summary.subsystems} selected={selected} onSelect={select} />
           )}
@@ -438,7 +566,7 @@ function Explore({ projectId, summary }: { projectId: string; summary: GraphSumm
           aria-label="Bileşen ayrıntısı"
         >
           {selected ? (
-            <NodeDetailView key={selected} projectId={projectId} nodeId={selected} onSelect={select} />
+            <NodeDetailView key={selected} graph={graph} nodeId={selected} onSelect={select} />
           ) : (
             <Empty title="Bir bileşen seçin">
               Haritada bir noktaya tıklayın, arayın ya da en bağlantılı bileşenlerden birini seçin: dosya ve satırı, bağlantıları ve ona bağlı hafıza
@@ -475,12 +603,12 @@ function NodeButton({ node, active, onSelect }: { node: GraphNode; active: boole
 }
 
 function NodeSearch({
-  projectId,
+  graph,
   selected,
   onSelect,
   hubs,
 }: {
-  projectId: string;
+  graph: GraphRef;
   selected: string | null;
   onSelect: (id: string) => void;
   hubs: GraphNode[];
@@ -499,13 +627,13 @@ function NodeSearch({
     const ctl = new AbortController();
     setRes({ status: "loading" });
     graphApi
-      .search(projectId, dq, ctl.signal)
+      .search(graph, dq, ctl.signal)
       .then((data) => setRes({ status: "ready", data }))
       .catch((err) => {
         if (!isAbort(err)) setRes({ status: "error", error: errorMessage(err) });
       });
     return () => ctl.abort();
-  }, [dq, projectId]);
+  }, [dq, graph]);
 
   const visibleHubs = showAll ? hubs : hubs.slice(0, LIST_PREVIEW);
 
@@ -708,11 +836,11 @@ const memoryKind = (k: string | null): MemoryKind | null =>
   k && (MEMORY_KINDS as readonly string[]).includes(k) ? (k as MemoryKind) : null;
 
 function NodeDetailView({
-  projectId,
+  graph,
   nodeId,
   onSelect,
 }: {
-  projectId: string;
+  graph: GraphRef;
   nodeId: string;
   onSelect: (id: string) => void;
 }) {
@@ -724,13 +852,13 @@ function NodeDetailView({
     const ctl = new AbortController();
     setState({ status: "loading" });
     graphApi
-      .node(projectId, nodeId, ctl.signal)
+      .node(graph, nodeId, ctl.signal)
       .then((data) => setState({ status: "ready", data }))
       .catch((err) => {
         if (!isAbort(err)) setState({ status: "error", error: errorMessage(err) });
       });
     return () => ctl.abort();
-  }, [projectId, nodeId, retry]);
+  }, [graph, nodeId, retry]);
 
   const groups = useMemo(() => {
     if (state.status !== "ready") return [];
@@ -792,7 +920,7 @@ function NodeDetailView({
       </header>
 
       {showCode && node.file && (
-        <CodeViewer projectId={projectId} path={node.file} focusFrom={node.line ?? 1} focusTo={node.endLine ?? node.line} />
+        <CodeViewer graph={graph} path={node.file} focusFrom={node.line ?? 1} focusTo={node.endLine ?? node.line} />
       )}
 
       <section className="stack" aria-label="Bağlantılar">
@@ -852,12 +980,12 @@ function NodeDetailView({
 /* ---------- Kod görüntüleyici ---------- */
 
 function CodeViewer({
-  projectId,
+  graph,
   path,
   focusFrom,
   focusTo,
 }: {
-  projectId: string;
+  graph: GraphRef;
   path: string;
   focusFrom: number;
   focusTo: number | null;
@@ -877,13 +1005,13 @@ function CodeViewer({
     const ctl = new AbortController();
     setState((s) => (s.status === "ready" ? s : { status: "loading" }));
     graphApi
-      .codeFile(projectId, path, range.from, range.to, ctl.signal)
+      .codeFile(graph, path, range.from, range.to, ctl.signal)
       .then((data) => setState({ status: "ready", data }))
       .catch((err) => {
         if (!isAbort(err)) setState({ status: "error", error: errorMessage(err) });
       });
     return () => ctl.abort();
-  }, [projectId, path, range]);
+  }, [graph, path, range]);
 
   // İlk yüklemede vurgulu satırı kutunun içinde görünür yap (sayfayı kaydırmadan).
   useLayoutEffect(() => {
@@ -984,7 +1112,7 @@ function CodeViewer({
 
 /* ---------- Kodda metin araması ---------- */
 
-function CodeSearch({ projectId, hasSource }: { projectId: string; hasSource: boolean | null }) {
+function CodeSearch({ graph, hasSource }: { graph: GraphRef; hasSource: boolean | null }) {
   const inputId = useId();
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
@@ -1000,13 +1128,13 @@ function CodeSearch({ projectId, hasSource }: { projectId: string; hasSource: bo
     const ctl = new AbortController();
     setRes({ status: "loading" });
     graphApi
-      .codeSearch(projectId, dq, ctl.signal)
+      .codeSearch(graph, dq, ctl.signal)
       .then((data) => setRes({ status: "ready", data }))
       .catch((err) => {
         if (!isAbort(err)) setRes({ status: "error", error: errorMessage(err) });
       });
     return () => ctl.abort();
-  }, [dq, projectId]);
+  }, [dq, graph]);
 
   if (hasSource === false) {
     return (
@@ -1066,7 +1194,7 @@ function CodeSearch({ projectId, hasSource }: { projectId: string; hasSource: bo
                     </Button>
                   </div>
                   {isOpen ? (
-                    <CodeViewer projectId={projectId} path={h.path} focusFrom={h.line} focusTo={h.line} />
+                    <CodeViewer graph={graph} path={h.path} focusFrom={h.line} focusTo={h.line} />
                   ) : (
                     <pre className="ghit-ctx">
                       {h.before.map((t, j) => (

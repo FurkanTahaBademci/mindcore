@@ -129,7 +129,7 @@ export function registerCodeTools(server: McpServer, deps: Deps, ctx: AccessCont
       const out = {
         project: p,
         ...(latest ? view(latest) : { snapshotId: null, status: "none", error: null, nodeCount: 0, edgeCount: 0, fileCount: 0 }),
-        active: view(active),
+        active: active && { ...view(active), owner: active.ownerName, mine: active.createdBy === ctx.userId, shared: active.shared },
         latest: view(latest ?? null),
         hint: active ? null : SETUP_HINT,
       };
@@ -428,6 +428,7 @@ export function registerCodeTools(server: McpServer, deps: Deps, ctx: AccessCont
       const t = [
         `Proje: ${p.slug}. Adres ${new Date(u.expiresAt).toISOString()} tarihine kadar geçerli, tek kullanımlık.`,
         "Depo kökünde (graphify-out/graph.json yoksa önce `graphify extract . --code-only`):",
+        "Yüklenen grafik ve kaynak kod yalnız size görünür; üyelere açmak için paneldeki Kod grafiği sayfasını kullanın.",
         "",
         "1) Grafik:",
         u.commands.graph,

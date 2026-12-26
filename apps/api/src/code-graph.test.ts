@@ -59,7 +59,7 @@ interface Opts {
   headers?: Record<string, string>;
 }
 
-async function call(method: "GET" | "POST" | "PUT" | "DELETE", url: string, opts: Opts = {}) {
+async function call(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, opts: Opts = {}) {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.cookie) {
     headers.cookie = `${sessionCookieName(true)}=${opts.cookie}`;
@@ -661,7 +661,81 @@ describe("snapshot", () => {
     assert.match(r.text, /kaynak kod yüklenmedi/);
   });
 
-  test("grafik silinir (yalnız yönetici)", async () => {
+  test("kişiye özel: varsayılan kapalı, sahibi açıp kapatır; her üyenin grafiği ayrı", async () => {
+    const g = `/v1/projects/${projectId}/graph`;
+    const ayse = users.ayse!;
+    const ali = users.ali!;
+    const reads = ["/graph", "/graph/map", "/graph/search?q=auth", "/graph/nodes/auth_hook", "/code/file?path=a.ts", "/code/search?q=x"];
+    const share = (who: string, shared: unknown) => call("PATCH", g, { ...as(who), body: { shared } });
+    await db.query("INSERT INTO org_members(org_id, user_id, role) VALUES ($1, $2, 'admin')", [ayse.orgId, ali.id]);
+    try {
+      // Org yöneticisi bile açılmamış grafiği göremez; varlığı da sızmaz.
+      for (const r of reads) {
+        for (const q of ["", `${r.includes("?") ? "&" : "?"}owner=${ayse.id}`]) {
+          assert.equal((await call("GET", `/v1/projects/${projectId}${r}${q}`, as("ali"))).status, 404, r + q);
+        }
+      }
+      assert.equal((await share("ali", true)).status, 404);
+      assert.equal((await call("DELETE", g, as("ali"))).status, 404);
+      const aliMco = await oauthToken("ali");
+      const aliStatus = async () =>
+        JSON.parse((await tool("code_graph_status", { project: projectId }, aliMco)).text);
+      assert.equal((await aliStatus()).status, "none");
+
+      // Açılınca üye okur ama yönetemez.
+      assert.equal((await share("ayse", "evet")).status, 400);
+      assert.deepEqual((await share("ayse", true)).body, { shared: true });
+      let seen = (await call("GET", g, as("ali"))).body;
+      assert.equal(seen.mine, false);
+      assert.equal(seen.canManage, false);
+      assert.equal(seen.shared, true);
+      assert.deepEqual(seen.graphs.map((x: any) => x.ownerId), [ayse.id]);
+      assert.equal((await call("GET", `${g}/map`, as("ali"))).status, 200);
+      assert.equal((await aliStatus()).active.mine, false);
+      assert.equal((await call("DELETE", g, as("ali"))).status, 404);
+
+      // Üyenin yüklemesi başkasınınkini ezmez; kendi grafiği öne geçer, ötekine owner ile ulaşır.
+      const up = await newUpload(aliMco);
+      await put(`${up.path}/graph`, Buffer.from(graphJson({ extraNode: "aliKodu" })));
+      const own = (await call("POST", `${up.path}/complete`)).body.snapshotId;
+      await graphJobsIdle();
+      seen = (await call("GET", g, as("ali"))).body;
+      assert.equal(seen.snapshotId, own);
+      assert.equal(seen.mine, true);
+      assert.equal(seen.shared, false);
+      assert.equal(seen.graphs.length, 2);
+      const other = (await call("GET", `${g}?owner=${ayse.id}`, as("ali"))).body;
+      assert.notEqual(other.snapshotId, own);
+      const mine = (await call("GET", g, as("ayse"))).body;
+      assert.equal(mine.snapshotId, other.snapshotId);
+      assert.equal(mine.graphs.length, 1, "ali'nin özel grafiği listede görünmez");
+
+      // Yeniden yükleme paylaşımı korur.
+      const again = await newUpload();
+      await put(`${again.path}/graph`, Buffer.from(graphJson({ extraNode: "yeniFonksiyon" })));
+      await call("POST", `${again.path}/complete`);
+      assert.equal((await waitReady()).shared, true);
+
+      // Sahibi organizasyondan ayrılınca paylaşımı düşer.
+      await share("ali", true);
+      assert.equal((await call("GET", `${g}?owner=${ali.id}`, as("ayse"))).status, 200);
+      await db.query("DELETE FROM org_members WHERE org_id = $1 AND user_id = $2", [ayse.orgId, ali.id]);
+      assert.equal((await call("GET", `${g}?owner=${ali.id}`, as("ayse"))).status, 404);
+      assert.equal((await call("GET", g, as("ali"))).status, 404);
+      await db.query("INSERT INTO org_members(org_id, user_id, role) VALUES ($1, $2, 'member')", [ayse.orgId, ali.id]);
+
+      // Kapatınca hemen kapanır; silme yalnız kendininkini siler.
+      await share("ayse", false);
+      assert.equal((await call("GET", `${g}?owner=${ayse.id}`, as("ali"))).status, 404);
+      assert.equal((await call("DELETE", g, as("ali"))).status, 204);
+      assert.equal((await call("GET", g, as("ali"))).status, 404);
+      assert.equal((await call("GET", g, as("ayse"))).status, 200);
+    } finally {
+      await db.query("DELETE FROM org_members WHERE org_id = $1 AND user_id = $2", [ayse.orgId, ali.id]);
+    }
+  });
+
+  test("sahibi grafiğini siler", async () => {
     assert.equal((await call("DELETE", `/v1/projects/${projectId}/graph`, as("ayse"))).status, 204);
     assert.equal((await call("GET", `/v1/projects/${projectId}/graph`, as("ayse"))).status, 404);
     const st = JSON.parse((await tool("code_graph_status", { project: "mindcore" })).text);

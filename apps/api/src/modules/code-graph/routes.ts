@@ -14,13 +14,20 @@ export const codeGraphModule =
   (deps: Deps): FastifyPluginAsync =>
   async (app) => {
     const svc = codeGraphService(deps);
+    /** Kimin grafiği (paylaşılmış olmalı); verilmezse kendi grafiği, yoksa en yeni paylaşılan. */
+    const owner = z.uuid().optional();
     // Önceki süreçte yarım kalan işler (sunucu yeniden başladı).
     await failInterruptedSnapshots(deps.db);
 
     app.post("/v1/projects/:id/graph/uploads", async (req, reply) =>
       reply.status(201).send(await svc.createUpload(req.auth.access, parse(IdParam, req.params).id)),
     );
-    app.get("/v1/projects/:id/graph", (req) => svc.summary(req.auth.access, parse(IdParam, req.params).id));
+    app.get("/v1/projects/:id/graph", (req) =>
+      svc.summary(req.auth.access, parse(IdParam, req.params).id, parse(z.object({ owner }), req.query).owner),
+    );
+    app.patch("/v1/projects/:id/graph", (req) =>
+      svc.setShared(req.auth.access, parse(IdParam, req.params).id, parse(z.object({ shared: z.boolean() }), req.body).shared),
+    );
     app.delete("/v1/projects/:id/graph", async (req, reply) => {
       await svc.remove(req.auth.access, parse(IdParam, req.params).id);
       return reply.status(204).send();
@@ -32,10 +39,11 @@ export const codeGraphModule =
           q: z.string().min(1).max(200),
           limit: z.coerce.number().int().min(1).max(100).default(25),
           kind: z.string().max(40).optional(),
+          owner,
         }),
         req.query,
       );
-      return svc.search(req.auth.access, id, q.q, q.limit, q.kind);
+      return svc.search(req.auth.access, id, q.q, q.limit, q.kind, q.owner);
     });
     app.get("/v1/projects/:id/graph/map", (req) => {
       const { id } = parse(IdParam, req.params);
@@ -43,6 +51,7 @@ export const codeGraphModule =
         z.object({
           limit: z.coerce.number().int().min(1).max(400).default(200),
           community: z.coerce.number().int().min(-2147483648).max(2147483647).optional(),
+          owner,
         }),
         req.query,
       );
@@ -50,8 +59,8 @@ export const codeGraphModule =
     });
     app.get("/v1/projects/:id/graph/nodes/:nodeId", (req) => {
       const p = parse(z.object({ id: z.uuid(), nodeId: z.string().min(1).max(2000) }), req.params);
-      const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
-      return svc.nodeDetail(req.auth.access, p.id, p.nodeId, q.limit);
+      const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), owner }), req.query);
+      return svc.nodeDetail(req.auth.access, p.id, p.nodeId, q.limit, q.owner);
     });
     app.get("/v1/projects/:id/code/file", (req) => {
       const { id } = parse(IdParam, req.params);
@@ -60,10 +69,11 @@ export const codeGraphModule =
           path: z.string().min(1).max(2000),
           from: z.coerce.number().int().min(1).optional(),
           to: z.coerce.number().int().min(1).optional(),
+          owner,
         }),
         req.query,
       );
-      return svc.readFile(req.auth.access, id, q.path, q.from, q.to);
+      return svc.readFile(req.auth.access, id, q.path, q.from, q.to, q.owner);
     });
     app.get("/v1/projects/:id/code/search", (req) => {
       const { id } = parse(IdParam, req.params);
@@ -74,6 +84,7 @@ export const codeGraphModule =
           case: z.enum(["0", "1", "true", "false"]).optional(),
           path: z.string().max(1000).optional(),
           limit: z.coerce.number().int().min(1).max(200).default(50),
+          owner,
         }),
         req.query,
       );
@@ -84,6 +95,7 @@ export const codeGraphModule =
         caseSensitive: on(q.case),
         path: q.path,
         limit: q.limit,
+        owner: q.owner,
       });
     });
   };

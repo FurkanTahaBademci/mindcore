@@ -31,6 +31,20 @@ export interface Subsystem {
   nodes: GraphNode[];
 }
 
+/** Hangi grafik: projedeki varsayılan (kendi grafiği, yoksa en yeni açılan) ya da `owner`ın grafiği. */
+export interface GraphRef {
+  projectId: string;
+  owner?: string;
+}
+
+/** Projede kullanıcının görebildiği bir grafik. */
+export interface GraphOwner {
+  ownerId: string;
+  ownerName: string;
+  mine: boolean;
+  shared: boolean;
+}
+
 export interface GraphSummary {
   status: GraphStatus;
   error: string | null;
@@ -45,6 +59,12 @@ export interface GraphSummary {
   subsystems: Subsystem[];
   /** Silme/yükleme yetkisi; arka uç bildirmezse `null` (düğme gösterilir, 403 gelirse bildirilir). */
   canManage: boolean | null;
+  /** Gösterilen grafik kullanıcının kendisinin mi. */
+  mine: boolean;
+  /** Organizasyon üyelerine açık mı. */
+  shared: boolean;
+  ownerName: string | null;
+  graphs: GraphOwner[];
 }
 
 /** Harita: `edges` uçları `nodes` dizisindeki sıradır. */
@@ -182,6 +202,15 @@ function toSummary(v: unknown): GraphSummary {
       };
     }),
     canManage: typeof o.canManage === "boolean" ? o.canManage : typeof o.canDelete === "boolean" ? o.canDelete : null,
+    mine: o.mine !== false,
+    shared: o.shared === true,
+    ownerName: str(o.ownerName),
+    graphs: list(o.graphs).flatMap((g) => {
+      const ownerId = isObj(g) ? str(g.ownerId) : null;
+      return isObj(g) && ownerId
+        ? [{ ownerId, ownerName: str(g.ownerName) ?? "Üye", mine: g.mine === true, shared: g.shared === true }]
+        : [];
+    }),
   };
 }
 
@@ -267,35 +296,39 @@ export const SEARCH_LIMIT = 25;
 
 export const graphApi = {
   /** Grafik yoksa `null` döner (404). */
-  async summary(projectId: string, signal?: AbortSignal): Promise<GraphSummary | null> {
+  async summary({ projectId, owner }: GraphRef, signal?: AbortSignal): Promise<GraphSummary | null> {
     try {
-      return toSummary(await request<unknown>("GET", `${base(projectId)}/graph`, { signal }));
+      return toSummary(await request<unknown>("GET", `${base(projectId)}/graph${qs({ owner })}`, { signal }));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
       throw err;
     }
   },
-  async search(projectId: string, q: string, signal?: AbortSignal, limit = SEARCH_LIMIT): Promise<GraphNode[]> {
-    const r = await request<unknown>("GET", `${base(projectId)}/graph/search${qs({ q, limit })}`, { signal });
+  async search({ projectId, owner }: GraphRef, q: string, signal?: AbortSignal, limit = SEARCH_LIMIT): Promise<GraphNode[]> {
+    const r = await request<unknown>("GET", `${base(projectId)}/graph/search${qs({ q, limit, owner })}`, { signal });
     return list(r, "nodes").map(toNode).slice(0, limit);
   },
-  map: (projectId: string, opts: { limit: number; community?: string }, signal?: AbortSignal) =>
+  map: ({ projectId, owner }: GraphRef, opts: { limit: number; community?: string }, signal?: AbortSignal) =>
     request<{ nodes: unknown[]; edges: [number, number][]; total: number }>(
       "GET",
-      `${base(projectId)}/graph/map${qs(opts)}`,
+      `${base(projectId)}/graph/map${qs({ ...opts, owner })}`,
       { signal },
     ).then((r): GraphMapData => ({ ...r, nodes: r.nodes.map(toNode) })),
-  async node(projectId: string, nodeId: string, signal?: AbortSignal): Promise<NodeDetail> {
-    return toDetail(await request<unknown>("GET", `${base(projectId)}/graph/nodes/${enc(nodeId)}`, { signal }));
+  async node({ projectId, owner }: GraphRef, nodeId: string, signal?: AbortSignal): Promise<NodeDetail> {
+    return toDetail(await request<unknown>("GET", `${base(projectId)}/graph/nodes/${enc(nodeId)}${qs({ owner })}`, { signal }));
   },
-  async codeFile(projectId: string, path: string, from: number, to: number, signal?: AbortSignal): Promise<CodeFile> {
-    const r = await request<unknown>("GET", `${base(projectId)}/code/file${qs({ path, from, to })}`, { signal });
+  async codeFile({ projectId, owner }: GraphRef, path: string, from: number, to: number, signal?: AbortSignal): Promise<CodeFile> {
+    const r = await request<unknown>("GET", `${base(projectId)}/code/file${qs({ path, from, to, owner })}`, { signal });
     return toCodeFile(r, path, from);
   },
-  async codeSearch(projectId: string, q: string, signal?: AbortSignal, limit = 50): Promise<CodeHit[]> {
-    const r = await request<unknown>("GET", `${base(projectId)}/code/search${qs({ q, limit })}`, { signal });
+  async codeSearch({ projectId, owner }: GraphRef, q: string, signal?: AbortSignal, limit = 50): Promise<CodeHit[]> {
+    const r = await request<unknown>("GET", `${base(projectId)}/code/search${qs({ q, limit, owner })}`, { signal });
     return list(r, "hits", "matches").map(toHit).slice(0, limit);
   },
+  /** Kendi grafiğini organizasyon üyelerine açar / yalnız kendine kapatır. */
+  setShared: (projectId: string, shared: boolean) =>
+    request<{ shared: boolean }>("PATCH", `${base(projectId)}/graph`, { body: { shared } }),
+  /** Yalnız kullanıcının kendi grafiğini siler. */
   deleteGraph: (projectId: string) => request<void>("DELETE", `${base(projectId)}/graph`),
 };
 

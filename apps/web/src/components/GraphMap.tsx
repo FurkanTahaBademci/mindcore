@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../lib/api.tsx";
 import { formatNumber } from "../lib/format.tsx";
-import { graphApi, nodeLocation, type GraphMapData, type GraphNode, type Subsystem } from "../lib/graph-api.tsx";
+import { graphApi, nodeLocation, type GraphMapData, type GraphNode, type GraphRef, type Subsystem } from "../lib/graph-api.tsx";
 import { useTheme } from "../lib/theme.tsx";
 import { Button, Empty, ErrorState, Loading } from "./ui.tsx";
 
@@ -152,14 +152,14 @@ function step(bodies: Body[], edges: [number, number][], alpha: number, pull: { 
 }
 
 export function GraphMap({
-  projectId,
+  graph,
   version,
   subsystems,
   selected,
   onSelect,
   onDetails,
 }: {
-  projectId: string;
+  graph: GraphRef;
   subsystems: Subsystem[];
   /** Grafik yenilenince harita da yeniden okunsun. */
   version: string | null;
@@ -181,7 +181,7 @@ export function GraphMap({
     setLoading(true);
     setError(null);
     graphApi
-      .map(projectId, { limit, community: community || undefined }, ctl.signal)
+      .map(graph, { limit, community: community || undefined }, ctl.signal)
       .then((d) => {
         setData(d);
         setLoading(false);
@@ -192,7 +192,7 @@ export function GraphMap({
         setLoading(false);
       });
     return () => ctl.abort();
-  }, [projectId, version, limit, community, retry]);
+  }, [graph, version, limit, community, retry]);
 
   /** En kalabalık klasörler renk alır. Yalnızca veriye bağlıdır: özet yenilenince çizim baştan başlamasın. */
   const areas = useMemo(() => areasOf(data?.nodes ?? []), [data]);

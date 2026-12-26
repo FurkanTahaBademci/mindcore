@@ -1,7 +1,7 @@
 # Kod grafiği (graphify entegrasyonu)
 
 MINDCORE, [graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0) ile üretilen kod
-grafiğini proje başına saklar ve aynı MCP bağlantısı üzerinden sorgulatır. Hafızalar (kararlar,
+grafiğini projede kişi başına saklar ve aynı MCP bağlantısı üzerinden sorgulatır. Hafızalar (kararlar,
 notlar) grafikteki dosya ve sembollere bağlanır; böylece "bu sınıfla ilgili neye karar vermiştik"
 sorusu hem yapıyı hem geçmişi birlikte döndürür.
 
@@ -20,9 +20,21 @@ sorusu hem yapıyı hem geçmişi birlikte döndürür.
   dosyayı asistan `curl` ile gönderir.
 - **Tek bağlantı.** Sorgu araçları mevcut `/mcp` sunucusuna eklenir; ayrı bir MCP sunucusu yoktur.
 - **Grafik bir anlık görüntüdür.** Her yükleme yeni bir snapshot oluşturur; işlem bitince
-  projenin aktif snapshot'ı atomik olarak değişir. Proje başına en fazla 2 snapshot vardır
-  (aktif + işlenen); yeni snapshot hazır olunca önceki aynı işlemde silinir. Başarısız yüklemenin
+  yükleyenin o projedeki aktif snapshot'ı atomik olarak değişir. Projede kişi başına en fazla 2 snapshot
+  vardır (aktif + işlenen); yeni snapshot hazır olunca önceki aynı işlemde silinir. Başarısız yüklemenin
   yalnız durum satırı kalır (hata mesajı için), verisi silinir; aktif grafik etkilenmez.
+
+## Görünürlük
+
+- **Grafik kişiye özeldir.** Yüklenen grafik ve kaynak kod yalnız yükleyene görünür; organizasyon sahibi
+  ve yöneticileri dahil kimse göremez, varlığı da bildirilmez (404).
+- Sahibi panelden ya da `PATCH …/graph {shared: true}` ile projenin organizasyonundaki tüm üyelere açabilir,
+  istediği an kapatabilir. Ayar yeni yüklemelerde korunur, grafik silinince sıfırlanır.
+- Her üyenin projede kendi grafiği olabilir; birinin yüklemesi diğerininkini etkilemez. Varsayılan olarak
+  kendi grafiği, yoksa açılmış en yeni grafik gösterilir; okuma uçlarında `?owner=<kullanıcı id>` başka bir
+  açık grafiği seçer. MCP araçları ve bağlam paketi hep varsayılanı kullanır.
+- Paylaşım, sahibi organizasyon üyesi olduğu sürece geçerlidir. Hesap silinince grafikleri de silinir.
+- Paylaşımı değiştirme ve silme yalnız sahibine açıktır.
 
 ## Girdi biçimi
 
@@ -49,17 +61,18 @@ reddedilmez ama göreli hâle getirilir / kırpılır (kullanıcı adı gibi yer
 | `POST /v1/projects/:id/graph/uploads` | oturum, `mco_` (yalnız bu uç), API anahtarı | Tek kullanımlık yükleme adresi oluşturur: `{uploadUrl, expiresAt}` (10 dk). |
 | `PUT /v1/graph-uploads/:token/graph` | adresteki token | Gövde graph.json (gzip olabilir). |
 | `PUT /v1/graph-uploads/:token/source` | adresteki token | Gövde `git archive` tar.gz (sıkıştırılmış en fazla 256 MiB, açılmış 1 GiB, 50 bin dosya). İsteğe bağlı başlık `X-Mindcore-Commit: <sha>`. |
-| `POST /v1/graph-uploads/:token/complete` | adresteki token | İki parça (ya da yalnız biri) geldikten sonra işlemeyi başlatır: 202 + `{snapshotId}`. Adres tek kullanımlıktır: complete sonrası yükleme için geçersiz (410). Projede işlenen bir yükleme varsa 409. |
+| `POST /v1/graph-uploads/:token/complete` | adresteki token | İki parça (ya da yalnız biri) geldikten sonra işlemeyi başlatır: 202 + `{snapshotId}`. Adres tek kullanımlıktır: complete sonrası yükleme için geçersiz (410). Kişinin projede işlenen bir yüklemesi varsa 409. |
 | `GET /v1/graph-uploads/:token` | adresteki token | Yüklemenin durumu (24 saat): `{status: awaiting_upload\|pending\|processing\|ready\|failed, snapshotId, error, graphReceived, sourceReceived, nodeCount, edgeCount, fileCount, stats}`. |
-| `GET /v1/projects/:id/code/file?path=&from=&to=` | oturum | Aktif snapshot'tan dosya içeriği (satır aralığı). |
+| `GET /v1/projects/:id/code/file?path=&from=&to=` | oturum | Görünen snapshot'tan dosya içeriği (satır aralığı). |
 | `GET /v1/projects/:id/code/search?q=` | oturum | Kodda metin araması (dosya:satır + kısa bağlam). |
-| `GET /v1/projects/:id/graph` | oturum | Aktif snapshot özeti: düğüm/bağlantı sayısı, graphify sürümü, yükleme zamanı, durum, en bağlantılı düğümler, alt sistemler. |
+| `GET /v1/projects/:id/graph` | oturum | Görünen grafiğin özeti: düğüm/bağlantı sayısı, graphify sürümü, yükleme zamanı, durum, en bağlantılı düğümler, alt sistemler. |
 | `GET /v1/projects/:id/graph/search?q=` | oturum | Düğüm arama (etiket + dosya yolu). |
 | `GET /v1/projects/:id/graph/map?limit=&community=` | oturum | Harita: en bağlantılı düğümler (en fazla 400) ve aralarındaki bağlantılar. |
 | `GET /v1/projects/:id/graph/nodes/:nodeId` | oturum | Düğüm, komşuları (yön, ilişki, güven) ve bağlı hafızalar. |
-| `DELETE /v1/projects/:id/graph` | oturum (org sahibi/yöneticisi ya da projeyi oluşturan) | Grafiği siler (204). |
+| `PATCH /v1/projects/:id/graph` | oturum (grafiğin sahibi) | `{shared: boolean}`: üyelere açar / kapatır. |
+| `DELETE /v1/projects/:id/graph` | oturum (grafiğin sahibi) | Kendi grafiğini siler (204). |
 
-Yetki: projeyi görebilen okur; yükleme ve silme projeye yazabilen kullanıcıya açıktır.
+Yetki: projeyi görebilen kendi grafiğini yükler; okuma için bkz. "Görünürlük". Okuma uçları `owner` kabul eder.
 `mco_` token'ları şu an yalnız `/mcp` üzerinde geçerli; yükleme adresi oluşturma ucu bu kuralın
 tek istisnasıdır (CLI OAuth ile giriş yapar).
 
@@ -119,7 +132,7 @@ araması, düğüm ayrıntısı (bağlantılar + bağlı hafızalar) ve kurulum 
 - Kod: `apps/api/src/modules/code-graph/` (`routes.ts`, `service.ts`, `ingest.ts`, `json-stream.ts` —
   bağımlılıksız akış JSON ayrıştırıcı, `tar.ts` — bağımlılıksız ustar/pax/GNU tar okuyucu, `links.ts`,
   `context.ts`), MCP araçları `apps/api/src/modules/mcp/code-tools.ts`, SQL
-  `packages/db/src/repositories/code-graph.ts`, şema `006_code_graph.sql`.
+  `packages/db/src/repositories/code-graph.ts`, şema `006_code_graph.sql`, `012_private_code_graphs.sql`.
 - Yüklenen parçalar complete'e kadar geçici dizinde tutulur (`GRAPH_UPLOAD_DIR`, varsayılan
   `<tmp>/mindcore-graph-uploads`); işlem bitince silinir. İşleme süreç içi bir kuyrukta tek tek yapılır;
   sunucu yeniden başlarsa yarım kalan snapshot `failed` olur.
@@ -139,9 +152,10 @@ araması, düğüm ayrıntısı (bağlantılar + bağlı hafızalar) ve kurulum 
 
 - `POST /v1/projects/:id/graph/uploads` → 201 `{projectId, uploadUrl, graphUrl, sourceUrl, completeUrl,
   statusUrl, expiresAt, limits, commands: {graph, source, complete, status}}`.
-- `GET /v1/projects/:id/graph` → 404 (hiç yükleme yoksa) ya da `{projectId, snapshotId, status, error,
+- `GET /v1/projects/:id/graph` → 404 (görünen grafik ya da kendi yüklemesi yoksa) ya da `{projectId, snapshotId, status, error,
   nodeCount, edgeCount, fileCount, communityCount, graphifyVersion, commitSha, uploadedAt, processedAt,
-  hasGraph, hasSource, canManage, topHubs: Node[], subsystems: [{id, label, size, nodes: [{id, label,
+  hasGraph, hasSource, canManage, mine, shared, ownerName, graphs: [{ownerId, ownerName, mine, shared,
+  uploadedAt}], topHubs: Node[], subsystems: [{id, label, size, nodes: [{id, label,
   degree}]}], relations: {ilişki: sayı}, confidence: {EXTRACTED: n, …}, stats, pending: {snapshotId,
   status, error, createdAt} | null}`. `status`: işlenen yükleme varsa onun durumu, yoksa aktifinki;
   `error`: son başarısız yüklemenin hatası (aktif grafik korunur).
