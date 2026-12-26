@@ -47,6 +47,8 @@ export const nodeView = (n: repo.CodeNode, communityLabel?: string | null): Node
   degree: n.degree,
 });
 
+const MAP_MAX_EDGES = 4000;
+
 /** Etki analizinde izlenmeyen yapısal ilişkiler (dosya→sınıf→metot ağacı). */
 export const STRUCTURAL = ["contains", "defines", "method", "case_of", "rationale_for"];
 
@@ -359,6 +361,21 @@ export function codeGraphService(deps: Deps) {
       await readable(ctx, projectId);
       const snap = await active(projectId);
       return searchNodes(db, snap.id, q, limit, kind);
+    },
+
+    /** Paneldeki harita: en bağlantılı düğümler ve aralarındaki bağlantılar (uçlar `nodes` sırasıdır). */
+    async map(ctx: AccessContext, projectId: string, opts: { limit: number; community?: number }) {
+      await readable(ctx, projectId);
+      const snap = await active(projectId);
+      const { nodes, total } = await repo.getTopCodeNodes(db, snap.id, opts);
+      const place = new Map(nodes.map((n, i) => [n.idx, i]));
+      const edges = await repo.getEdgesAmong(db, snap.id, [...place.keys()], MAP_MAX_EDGES);
+      return {
+        snapshotId: snap.id,
+        total,
+        nodes: nodes.map((n) => nodeView(n)),
+        edges: edges.map(([a, b]) => [place.get(a)!, place.get(b)!]),
+      };
     },
 
     async nodeDetail(ctx: AccessContext, projectId: string, ref: string, neighborLimit = 50) {

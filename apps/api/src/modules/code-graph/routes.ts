@@ -37,6 +37,17 @@ export const codeGraphModule =
       );
       return svc.search(req.auth.access, id, q.q, q.limit, q.kind);
     });
+    app.get("/v1/projects/:id/graph/map", (req) => {
+      const { id } = parse(IdParam, req.params);
+      const q = parse(
+        z.object({
+          limit: z.coerce.number().int().min(1).max(400).default(200),
+          community: z.coerce.number().int().min(-2147483648).max(2147483647).optional(),
+        }),
+        req.query,
+      );
+      return svc.map(req.auth.access, id, q);
+    });
     app.get("/v1/projects/:id/graph/nodes/:nodeId", (req) => {
       const p = parse(z.object({ id: z.uuid(), nodeId: z.string().min(1).max(2000) }), req.params);
       const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);

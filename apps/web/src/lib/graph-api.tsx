@@ -47,6 +47,14 @@ export interface GraphSummary {
   canManage: boolean | null;
 }
 
+/** Harita: `edges` uçları `nodes` dizisindeki sıradır. */
+export interface GraphMapData {
+  nodes: GraphNode[];
+  edges: [number, number][];
+  /** Süzgece uyan toplam düğüm (gösterilenden fazla olabilir). */
+  total: number;
+}
+
 export interface Neighbor {
   direction: "out" | "in";
   relation: string;
@@ -139,6 +147,12 @@ export function toNode(v: unknown): GraphNode {
 const STATUSES: GraphStatus[] = ["pending", "processing", "ready", "failed"];
 const CONFIDENCES: Confidence[] = ["EXTRACTED", "INFERRED", "AMBIGUOUS"];
 
+/** graphify ad üretmediyse ("#3", "Community 3") alt sistem en bağlantılı bileşeniyle anılır. */
+function subsystemLabel(id: string, name: string | null, top?: string): string {
+  if (name && !/^(#|Community )\d+$/i.test(name)) return name;
+  return top ? `${top} çevresi` : `Alt sistem ${id}`;
+}
+
 function toSummary(v: unknown): GraphSummary {
   // `{ graph: {...} }` ya da `{ snapshot: {...} }` sarmalını da kabul et.
   const root = isObj(v) ? v : {};
@@ -159,11 +173,12 @@ function toSummary(v: unknown): GraphSummary {
     subsystems: subs.map((s, i) => {
       const so = isObj(s) ? s : {};
       const id = str(pick(so, "id", "community")) ?? String(i);
+      const nodes = list(pick(so, "nodes", "topNodes", "hubs")).map(toNode);
       return {
         id,
-        label: str(pick(so, "label", "name")) ?? `Alt sistem ${id}`,
+        label: subsystemLabel(id, str(pick(so, "label", "name")), nodes[0]?.label),
         size: num(pick(so, "size", "nodeCount", "count")) ?? 0,
-        nodes: list(pick(so, "nodes", "topNodes", "hubs")).map(toNode),
+        nodes,
       };
     }),
     canManage: typeof o.canManage === "boolean" ? o.canManage : typeof o.canDelete === "boolean" ? o.canDelete : null,
@@ -264,6 +279,12 @@ export const graphApi = {
     const r = await request<unknown>("GET", `${base(projectId)}/graph/search${qs({ q, limit })}`, { signal });
     return list(r, "nodes").map(toNode).slice(0, limit);
   },
+  map: (projectId: string, opts: { limit: number; community?: string }, signal?: AbortSignal) =>
+    request<{ nodes: unknown[]; edges: [number, number][]; total: number }>(
+      "GET",
+      `${base(projectId)}/graph/map${qs(opts)}`,
+      { signal },
+    ).then((r): GraphMapData => ({ ...r, nodes: r.nodes.map(toNode) })),
   async node(projectId: string, nodeId: string, signal?: AbortSignal): Promise<NodeDetail> {
     return toDetail(await request<unknown>("GET", `${base(projectId)}/graph/nodes/${enc(nodeId)}`, { signal }));
   },

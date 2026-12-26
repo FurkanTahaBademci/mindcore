@@ -9,7 +9,7 @@ import { Register } from "./pages/Register.tsx";
 import { Dashboard } from "./pages/Dashboard.tsx";
 import { Memories, MemoryDetail } from "./pages/Memories.tsx";
 import { Projects } from "./pages/Projects.tsx";
-import { CodeGraph } from "./pages/CodeGraph.tsx";
+import { CodeGraph, CodeGraphHome, CodeGraphRedirect } from "./pages/CodeGraph.tsx";
 import { Tasks } from "./pages/Tasks.tsx";
 import { Team } from "./pages/Team.tsx";
 import { Connect } from "./pages/Connect.tsx";
@@ -48,7 +48,9 @@ export function App() {
                 <Route path="/memories" element={<Memories />} />
                 <Route path="/memories/:id" element={<MemoryDetail />} />
                 <Route path="/projects" element={<Projects />} />
-                <Route path="/projects/:id/graph" element={<CodeGraph />} />
+                <Route path="/projects/:id/graph" element={<CodeGraphRedirect />} />
+                <Route path="/graph" element={<CodeGraphHome />} />
+                <Route path="/graph/:id" element={<CodeGraph />} />
                 <Route path="/tasks" element={<Tasks />} />
                 <Route path="/team" element={<Team />} />
                 <Route path="/connect" element={<Connect />} />

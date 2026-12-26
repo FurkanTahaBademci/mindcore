@@ -1643,6 +1643,8 @@ a.mem:hover {
   gap: 2px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
+  /* Düğmelerin -1px kenar boşluğu dikey kaydırma çubuğu çıkarmasın. */
+  overflow-y: hidden;
 }
 .tabs button {
   border: 0;

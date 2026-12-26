@@ -485,6 +485,28 @@ describe("ingest", () => {
     assert.equal((await call("GET", `/v1/projects/${projectId}/code/search?q=%25%25`, as("ayse"))).body.length, 0);
   });
 
+  test("harita: en bağlantılı düğümler, yalnız görünen uçlar arası bağlantılar, alt sistem süzgeci", async () => {
+    const url = `/v1/projects/${projectId}/graph/map`;
+    const all = await call("GET", url, as("ayse"));
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    assert.equal(all.body.total, 8);
+    assert.equal(all.body.nodes.length, 8);
+    assert.equal(all.body.edges.length, 8);
+    const names = all.body.edges.map(([a, b]: [number, number]) => [all.body.nodes[a].id, all.body.nodes[b].id].sort().join("|"));
+    assert.ok(names.includes("auth_hook|build_server"));
+
+    const top = await call("GET", `${url}?limit=2`, as("ayse"));
+    assert.equal(top.body.nodes.length, 2);
+    assert.equal(top.body.total, 8);
+    assert.ok(top.body.nodes[0].degree >= top.body.nodes[1].degree);
+    for (const e of top.body.edges) assert.ok(e[0] < 2 && e[1] < 2);
+
+    const one = await call("GET", `${url}?community=1`, as("ayse"));
+    assert.deepEqual(one.body.nodes.map((n: any) => n.id).sort(), ["auth_hook", "f_auth", "require_session"]);
+    assert.equal(one.body.edges.length, 3);
+    assert.equal((await call("GET", `${url}?limit=5000`, as("ayse"))).status, 400);
+  });
+
   test("yetki: başka kullanıcı grafiği göremez", async () => {
     for (const url of [
       `/v1/projects/${projectId}/graph`,

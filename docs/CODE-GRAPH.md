@@ -55,6 +55,7 @@ reddedilmez ama göreli hâle getirilir / kırpılır (kullanıcı adı gibi yer
 | `GET /v1/projects/:id/code/search?q=` | oturum | Kodda metin araması (dosya:satır + kısa bağlam). |
 | `GET /v1/projects/:id/graph` | oturum | Aktif snapshot özeti: düğüm/bağlantı sayısı, graphify sürümü, yükleme zamanı, durum, en bağlantılı düğümler, alt sistemler. |
 | `GET /v1/projects/:id/graph/search?q=` | oturum | Düğüm arama (etiket + dosya yolu). |
+| `GET /v1/projects/:id/graph/map?limit=&community=` | oturum | Harita: en bağlantılı düğümler (en fazla 400) ve aralarındaki bağlantılar. |
 | `GET /v1/projects/:id/graph/nodes/:nodeId` | oturum | Düğüm, komşuları (yön, ilişki, güven) ve bağlı hafızalar. |
 | `DELETE /v1/projects/:id/graph` | oturum (org sahibi/yöneticisi ya da projeyi oluşturan) | Grafiği siler (204). |
 
@@ -110,7 +111,7 @@ Proje, `--project` yoksa depo klasörünün adıyla eşleşen proje ya da etkile
 
 ## Panel
 
-Proje sayfasında "Kod grafiği" bölümü: durum, en bağlantılı bileşenler, alt sistemler, düğüm
+Menüde **Kod grafiği** (`/graph`, proje: `/graph/:id`): etkileşimli harita (`components/GraphMap.tsx`), durum, en bağlantılı bileşenler, alt sistemler, düğüm
 araması, düğüm ayrıntısı (bağlantılar + bağlı hafızalar) ve kurulum talimatı (CLI ve MCP yolu).
 
 ## Uygulama notları
@@ -146,6 +147,8 @@ araması, düğüm ayrıntısı (bağlantılar + bağlı hafızalar) ve kurulum 
   `error`: son başarısız yüklemenin hatası (aktif grafik korunur).
 - Düğüm (`Node`): `{id, label, kind, file, line, endLine (şimdilik null), community, communityLabel?, degree}`.
 - `GET …/graph/search?q=&limit=25&kind=` → `Node & {score}` dizisi.
+- `GET …/graph/map?limit=200&community=` → `{snapshotId, total, nodes: Node[], edges: [[i, j], …]}`; `i`/`j` `nodes`
+  sırasıdır, yön ve tekrarlar birleştirilir, en fazla 4000 bağlantı döner.
 - `GET …/graph/nodes/:nodeId` → `{node: Node & {inDegree, outDegree, nodeKey}, neighbors: [{direction:
   "in"|"out", relation, confidence, confidenceScore, line, node: Node}], neighborTotal, memories: [{id,
   title, kind, snippet, occurredAt, filePath, linkKind, nodeKey}]}`. `nodeId` graphify kimliğidir

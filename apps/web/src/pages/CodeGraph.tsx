@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import "../graph.css";
 import { api, ApiError, errorMessage, MEMORY_KINDS, type MemoryKind, type Project } from "../lib/api.tsx";
 import {
@@ -16,10 +16,11 @@ import {
   type Subsystem,
 } from "../lib/graph-api.tsx";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.tsx";
-import { useTitle } from "../lib/hooks.tsx";
+import { useAsync, useTitle } from "../lib/hooks.tsx";
 import { PageHead } from "../components/Layout.tsx";
 import { Tabs } from "../components/Capture.tsx";
 import { GraphInstall } from "../components/GraphInstall.tsx";
+import { GraphMap } from "../components/GraphMap.tsx";
 import {
   Alert,
   Button,
@@ -55,12 +56,64 @@ function useDebounced<T>(value: T, ms: number): T {
 const isAbort = (err: unknown) => (err as Error)?.name === "AbortError";
 const isBusy = (s: GraphSummary | null) => !!s && (s.status === "pending" || s.status === "processing");
 
+/** Menüden giriş (/graph): grafiği olan ilk projeyi, yoksa ilk projeyi açar. */
+export function CodeGraphHome() {
+  useTitle("Kod grafiği");
+  const { state, reload } = useAsync<string | null>(async () => {
+    const projects = await api.projects();
+    const found = await Promise.all(
+      projects.slice(0, 20).map((p) =>
+        graphApi.summary(p.id).then(
+          (s) => !!s && s.nodeCount > 0,
+          () => false,
+        ),
+      ),
+    );
+    return (projects[found.indexOf(true)] ?? projects[0])?.id ?? null;
+  }, []);
+  if (state.status === "ready" && state.data) return <Navigate to={`/graph/${state.data}`} replace />;
+  return (
+    <div className="page">
+      <PageHead title="Kod grafiği" lede="graphify ile çıkarılan kod yapısı: bileşenler ve aralarındaki bağlantılar." />
+      {state.status === "error" ? (
+        <ErrorState message={state.error} onRetry={reload} />
+      ) : state.status === "loading" ? (
+        <div className="card">
+          <Loading rows={4} label="Projeler yükleniyor…" />
+        </div>
+      ) : (
+        <div className="card">
+          <Empty
+            title="Önce bir proje oluşturun"
+            action={
+              <Link className="btn btn-primary" to="/projects">
+                Projelere git
+              </Link>
+            }
+          >
+            Kod grafiği projeye bağlıdır. Projeyi oluşturduktan sonra deponuzun grafiğini buradan yükleyebilirsiniz.
+          </Empty>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Eski adres (/projects/:id/graph) yeni adrese taşınır; seçili bileşen korunur. */
+export function CodeGraphRedirect() {
+  const { id = "" } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/graph/${encodeURIComponent(id)}${search}`} replace />;
+}
+
 /* ---------- Sayfa ---------- */
 
 export function CodeGraph() {
   const { id = "" } = useParams();
   const toast = useToast();
-  const [project, setProject] = useState<Project | null>(null);
+  const navigate = useNavigate();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const project = projects.find((p) => p.id === id || p.slug === id) ?? null;
   const [summary, setSummary] = useState<Load<GraphSummary | null>>({ status: "loading" });
   const [tab, setTab] = useState<"explore" | "code" | "upload">("explore");
   const [confirm, setConfirm] = useState(false);
@@ -75,13 +128,13 @@ export function CodeGraph() {
     api
       .projects()
       .then((ps) => {
-        if (alive) setProject(ps.find((p) => p.id === id || p.slug === id) ?? null);
+        if (alive) setProjects(ps);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, []);
 
   const projectId = project?.id ?? id;
 
@@ -145,9 +198,6 @@ export function CodeGraph() {
 
   return (
     <div className="page">
-      <Link className="graph-back small" to="/projects">
-        <Icon name="back" size={14} /> Projeler
-      </Link>
       <PageHead
         title="Kod grafiği"
         lede={
@@ -157,11 +207,31 @@ export function CodeGraph() {
           </>
         }
         actions={
-          canDelete && (
-            <Button variant="ghost" icon="trash" onClick={() => setConfirm(true)}>
-              Grafiği sil
-            </Button>
-          )
+          <>
+            {projects.length > 1 && (
+              <select
+                className="select graph-switch"
+                aria-label="Proje"
+                value={project?.id ?? ""}
+                onChange={(e) => {
+                  setTab("explore");
+                  void navigate(`/graph/${e.target.value}`);
+                }}
+              >
+                {!project && <option value="">Proje seçin</option>}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {canDelete && (
+              <Button variant="ghost" icon="trash" onClick={() => setConfirm(true)}>
+                Grafiği sil
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -312,7 +382,18 @@ function Explore({ projectId, summary }: { projectId: string; summary: GraphSumm
   const selected = params.get("node");
   const detailRef = useRef<HTMLElement>(null);
 
-  const select = useCallback(
+  const showDetails = useCallback((always = false) => {
+    requestAnimationFrame(() => {
+      const el = detailRef.current;
+      if (!el) return;
+      // Dar ekranda ayrıntı listenin altında: oraya kaydır ve odağı taşı.
+      if (always || window.matchMedia("(max-width: 860px)").matches) el.scrollIntoView({ block: "start", behavior: "smooth" });
+      el.focus({ preventScroll: true });
+    });
+  }, []);
+
+  /** Haritadan seçim sayfayı kaydırmaz; harita görünür kalır. */
+  const mark = useCallback(
     (nodeId: string) => {
       setParams(
         (p) => {
@@ -322,40 +403,50 @@ function Explore({ projectId, summary }: { projectId: string; summary: GraphSumm
         },
         { replace: false },
       );
-      // Dar ekranda ayrıntı listenin altında: oraya kaydır ve odağı taşı.
-      requestAnimationFrame(() => {
-        const el = detailRef.current;
-        if (!el) return;
-        if (window.matchMedia("(max-width: 860px)").matches) el.scrollIntoView({ block: "start", behavior: "smooth" });
-        el.focus({ preventScroll: true });
-      });
     },
     [setParams],
   );
+  const select = useCallback(
+    (nodeId: string) => {
+      mark(nodeId);
+      showDetails();
+    },
+    [mark, showDetails],
+  );
 
   return (
-    <div className="graph-explore" role="tabpanel" aria-label="Keşfet">
-      <div className="stack graph-side">
-        <NodeSearch projectId={projectId} selected={selected} onSelect={select} hubs={summary.topHubs} />
-        {summary.subsystems.length > 0 && (
-          <Subsystems items={summary.subsystems} selected={selected} onSelect={select} />
-        )}
+    <div className="stack" role="tabpanel" aria-label="Keşfet">
+      <GraphMap
+        projectId={projectId}
+        version={summary.uploadedAt}
+        subsystems={summary.subsystems}
+        selected={selected}
+        onSelect={mark}
+        onDetails={() => showDetails(true)}
+      />
+      <div className="graph-explore">
+        <div className="stack graph-side">
+          <NodeSearch projectId={projectId} selected={selected} onSelect={select} hubs={summary.topHubs} />
+          {summary.subsystems.length > 0 && (
+            <Subsystems items={summary.subsystems} selected={selected} onSelect={select} />
+          )}
+        </div>
+        <section
+          ref={detailRef}
+          tabIndex={-1}
+          className="card graph-detail"
+          aria-label="Bileşen ayrıntısı"
+        >
+          {selected ? (
+            <NodeDetailView key={selected} projectId={projectId} nodeId={selected} onSelect={select} />
+          ) : (
+            <Empty title="Bir bileşen seçin">
+              Haritada bir noktaya tıklayın, arayın ya da en bağlantılı bileşenlerden birini seçin: dosya ve satırı, bağlantıları ve ona bağlı hafıza
+              kayıtları burada görünür.
+            </Empty>
+          )}
+        </section>
       </div>
-      <section
-        ref={detailRef}
-        tabIndex={-1}
-        className="card graph-detail"
-        aria-label="Bileşen ayrıntısı"
-      >
-        {selected ? (
-          <NodeDetailView key={selected} projectId={projectId} nodeId={selected} onSelect={select} />
-        ) : (
-          <Empty title="Bir bileşen seçin">
-            Soldan arayın ya da en bağlantılı bileşenlerden birini seçin: dosya ve satırı, bağlantıları ve ona bağlı hafıza
-            kayıtları burada görünür.
-          </Empty>
-        )}
-      </section>
     </div>
   );
 }

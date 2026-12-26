@@ -247,7 +247,7 @@ function ProjectRow({ project: p, open, onToggle }: { project: Project; open: bo
           <Link className="btn btn-sm btn-ghost" to={`/memories?project=${p.id}`}>
             Kayıtlar
           </Link>
-          <Link className="btn btn-sm btn-ghost" to={`/projects/${p.id}/graph`}>
+          <Link className="btn btn-sm btn-ghost" to={`/graph/${p.id}`}>
             Kod grafiği
           </Link>
           <Button size="sm" aria-expanded={open} onClick={onToggle}>

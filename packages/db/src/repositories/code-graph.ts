@@ -603,6 +603,34 @@ export async function getCodeNodesByIdx(db: Db, snapshotId: string, idx: number[
   return new Map(rows.map((r) => [r.idx as number, mapNode(r)]));
 }
 
+/** Harita: en bağlantılı düğümler (isteğe bağlı tek alt sistem) ve toplam sayı. */
+export async function getTopCodeNodes(
+  db: Db,
+  snapshotId: string,
+  opts: { limit: number; community?: number },
+): Promise<{ nodes: CodeNode[]; total: number }> {
+  const where = "n.snapshot_id = $1 AND ($2::int IS NULL OR n.community = $2)";
+  const params = [snapshotId, opts.community ?? null];
+  const { rows } = await db.query(
+    `SELECT ${NODE_COLS} FROM code_nodes n WHERE ${where} ORDER BY n.degree DESC, n.idx LIMIT $3`,
+    [...params, opts.limit],
+  );
+  const count = await db.query(`SELECT count(*)::int AS n FROM code_nodes n WHERE ${where}`, params);
+  return { nodes: rows.map(mapNode), total: count.rows[0].n };
+}
+
+/** Yalnızca iki ucu da verilen kümede olan bağlantılar; yön ve tekrarlar birleştirilir. */
+export async function getEdgesAmong(db: Db, snapshotId: string, idx: number[], limit: number): Promise<[number, number][]> {
+  if (idx.length < 2) return [];
+  const { rows } = await db.query(
+    `SELECT DISTINCT least(src, dst) AS a, greatest(src, dst) AS b FROM code_edges
+      WHERE snapshot_id = $1 AND src = ANY($2::int[]) AND dst = ANY($2::int[]) AND src <> dst
+      ORDER BY a, b LIMIT $3`,
+    [snapshotId, idx, limit],
+  );
+  return rows.map((r) => [r.a, r.b]);
+}
+
 export async function getNodesInFile(db: Db, snapshotId: string, file: string, limit = 500): Promise<CodeNode[]> {
   const { rows } = await db.query(
     `SELECT ${NODE_COLS} FROM code_nodes n WHERE n.snapshot_id = $1 AND n.source_file = $2 ORDER BY n.line NULLS FIRST, n.idx LIMIT $3`,
