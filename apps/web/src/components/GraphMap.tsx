@@ -267,7 +267,7 @@ export function GraphMap({
               {data.total > data.nodes.length
                 ? `${formatNumber(data.total)} bileşenden en bağlantılı ${formatNumber(data.nodes.length)} tanesi gösteriliyor.`
                 : `${formatNumber(data.nodes.length)} bileşen gösteriliyor.`}{" "}
-              Ayrıntı için bir noktaya tıklayın, gezinmek için sürükleyin, yakınlaştırmak için Ctrl ile kaydırın ya da iki parmağınızı kullanın.
+              Ayrıntı için bir noktaya tıklayın, gezinmek için sürükleyin, yakınlaştırmak için fare tekerleğini ya da iki parmağınızı kullanın.
             </p>
           </div>
         </>
@@ -503,12 +503,14 @@ function Canvas({
     };
     const onCancel = (e: PointerEvent) => void pointers.delete(e.pointerId);
     const onLeave = () => setHovered(-1);
-    // Düz kaydırma sayfayı kaydırır; harita yalnızca Ctrl/⌘ ile (ve iki parmakla) yakınlaşır.
+    // Tekerlek imlecin altındaki noktaya yakınlaştırır. Sınıra gelindiyse olay sayfaya bırakılır.
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      // Firefox tekerleği piksel yerine satır (deltaMode 1) bildirebilir.
+      const delta = clamp(e.deltaMode === 0 ? e.deltaY : e.deltaY * 20, -60, 60);
+      if (!delta || (delta > 0 ? view.k <= MIN_SCALE : view.k >= MAX_SCALE)) return;
       e.preventDefault();
       const p = at(e);
-      zoomAt(Math.exp(-clamp(e.deltaY, -60, 60) * 0.006), p.x, p.y);
+      zoomAt(Math.exp(-delta * (e.ctrlKey ? 0.006 : 0.004)), p.x, p.y);
     };
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);

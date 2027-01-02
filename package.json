@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "npm run dev -w @mindcore/api",
     "start": "npm run start -w @mindcore/api",
+    "local": "tsx apps/api/src/cli/local.ts",
     "web:dev": "npm run dev -w @mindcore/web",
     "web:build": "npm run build -w @mindcore/web",
     "db:up": "docker compose up -d postgres",

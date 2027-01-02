@@ -15,6 +15,7 @@ import { sharingModule } from "./modules/sharing/routes.ts";
 import { tasksModule } from "./modules/tasks/routes.ts";
 import { codeGraphModule, codeGraphUploadRoutes } from "./modules/code-graph/routes.ts";
 import { loggerOptions, redactUrl } from "./lib/log-redact.ts";
+import { createWebHandler } from "./lib/web-static.ts";
 
 /**
  * Modül listesi. Her modül kendi rotalarını ve servisini taşır; yeni bir yetenek
@@ -61,7 +62,9 @@ export async function buildServer(deps: Deps) {
   });
 
   // Varsayılan 404 logu ham URL'yi yazar; maskelenmiş URL ile kendimiz loglarız.
+  const web = deps.config.webDir ? createWebHandler(deps.config.webDir) : null;
   app.setNotFoundHandler((req, reply) => {
+    if (web?.(req, reply)) return reply;
     req.log.info({ url: redactUrl(req.url), method: req.method }, "Rota bulunamadı");
     return reply.status(404).send({ error: "not_found", message: "Bulunamadı" });
   });

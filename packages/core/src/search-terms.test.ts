@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractSearchTerms, toTsQueryText } from "./search-terms.ts";
+import { extractSearchTerms, matchTerms, toTsQueryText } from "./search-terms.ts";
 
 test("extractSearchTerms etkisiz kelimeleri atar, uzun kelimeleri öneke keser", () => {
   assert.deepEqual(extractSearchTerms("Hangi veritabanını kullanıyoruz?"), [
@@ -26,4 +26,9 @@ test("toTsQueryText operatör ve tırnak sızdırmaz", () => {
   for (const t of extractSearchTerms("x'); DROP TABLE memories; --'\"\\")) {
     assert.match(t.text, /^[\p{L}\p{N}._/-]+$/u);
   }
+});
+
+test("matchTerms: tireli, noktalı ve eğik çizgili terimlerde hata vermez", () => {
+  const terms = extractSearchTerms("mindcore-api src/app.ts self-portrait");
+  assert.equal(matchTerms("mindcore-api servisi src/app.ts içinde", terms).count, 2);
 });

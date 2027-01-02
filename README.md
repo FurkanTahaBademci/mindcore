@@ -46,7 +46,15 @@ curl -s localhost:8787/v1/context -H "authorization: Bearer $KEY" \
   -d '{"query":"veritabanı","tokenBudget":500}'
 ```
 
-### Docker olmadan (PGlite)
+### Kendi bilgisayarında tek komutla
+
+```bash
+npm install && npm run local    # http://localhost:8787; Docker ve .env gerekmez
+```
+
+Yerel ve bulut arasında geçiş, veri klasörü ve sınırlar: [docs/LOCAL.md](docs/LOCAL.md).
+
+### Geliştirme: Docker olmadan (PGlite)
 
 ```bash
 npm run db:lite       # gömülü PostgreSQL, 127.0.0.1:5432, veri .pglite/ içinde

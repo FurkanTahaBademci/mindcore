@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { CliError } from "./errors.ts";
 
 export const DEFAULT_URL = "https://mindcore.oynasakya.com";
+/** `npm run local` ile açılan yerel sunucu (docs/LOCAL.md). */
+export const LOCAL_URL = "http://localhost:8787";
 
 export interface ServerCredentials {
   clientId: string;
@@ -21,7 +23,7 @@ export interface ServerCredentials {
 
 export interface CredentialsFile {
   version: 1;
-  /** Son giriş yapılan sunucu; --url / MINDCORE_URL verilmezse bu kullanılır. */
+  /** Son giriş yapılan ya da `mindcore use` ile seçilen sunucu; --url / MINDCORE_URL verilmezse bu kullanılır. */
   current?: string;
   servers: Record<string, ServerCredentials>;
 }
@@ -49,7 +51,14 @@ export function normalizeUrl(raw: string): string {
   return `${u.protocol}//${u.host}${path}`;
 }
 
-/** Öncelik: --url > MINDCORE_URL > son giriş yapılan sunucu > varsayılan. */
+/** `mindcore use` hedefi: local | cloud | tam adres. */
+export function serverAlias(target: string): string {
+  if (target === "local") return LOCAL_URL;
+  if (target === "cloud") return DEFAULT_URL;
+  return normalizeUrl(target);
+}
+
+/** Öncelik: --url > MINDCORE_URL > seçili sunucu > varsayılan. */
 export function resolveServerUrl(flag: string | undefined, env: NodeJS.ProcessEnv, file: CredentialsFile): string {
   return normalizeUrl(flag || env.MINDCORE_URL || file.current || DEFAULT_URL);
 }
@@ -87,9 +96,9 @@ export function readCredentials(path: string): CredentialsFile {
   return out;
 }
 
-/** Atomik yazar; dosya 0600, klasör 0700. Hiç sunucu kalmadıysa dosyayı siler. */
+/** Atomik yazar; dosya 0600, klasör 0700. Oturum da seçili sunucu da kalmadıysa dosyayı siler. */
 export function writeCredentials(path: string, data: CredentialsFile): void {
-  if (Object.keys(data.servers).length === 0) {
+  if (Object.keys(data.servers).length === 0 && (!data.current || data.current === DEFAULT_URL)) {
     rmSync(path, { force: true });
     return;
   }

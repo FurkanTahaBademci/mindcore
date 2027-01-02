@@ -28,6 +28,8 @@ export interface Config {
    * "invite" — kayıt ucu kapalı, yalnızca davetle hesap açılır. Belirtilmezse "approval".
    */
   registrationMode?: RegistrationMode;
+  /** Derlenmiş panelin klasörü; verilirse API paneli de sunar (yerel sunucu). Üretimde boş. */
+  webDir?: string;
 }
 
 export type RegistrationMode = "approval" | "invite";
@@ -81,5 +83,6 @@ export function loadConfig(env = process.env): Config {
     sessionCookieSecure: bool(env.SESSION_COOKIE_SECURE, true),
     trustProxy: bool(env.TRUST_PROXY, false),
     registrationMode: registrationModeFromEnv(env),
+    webDir: env.WEB_DIR || undefined,
   };
 }

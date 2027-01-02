@@ -78,7 +78,8 @@ export function toTsQueryText(terms: readonly SearchTerm[]): string {
   return terms.map((t) => `'${t.text}'${t.prefix ? ":*" : ""}`).join(" | ");
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+// "-" bilerek kaçışlanmaz: "u" bayraklı RegExp'te karakter sınıfı dışında "\-" geçersizdir ve hata fırlatır.
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /**
  * Metinde kaç farklı terimin geçtiğini ve ilk eşleşmenin konumunu bulur (FTS'in uygulama

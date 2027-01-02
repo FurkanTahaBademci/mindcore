@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Session } from "./api.ts";
-import { credentialsPath, readCredentials, removeServer, resolveServerUrl, setServer, writeCredentials } from "./credentials.ts";
+import { credentialsPath, readCredentials, removeServer, resolveServerUrl, serverAlias, setServer, writeCredentials } from "./credentials.ts";
 import { CliError } from "./errors.ts";
 import { gitAvailable, repoInfo } from "./git.ts";
 import { graphPush } from "./graph.ts";
@@ -35,6 +35,7 @@ Kullanım:
   mindcore login [--url <adres>]        Tarayıcıda onayla giriş yap (OAuth)
   mindcore logout                       Oturumu iptal et ve yerel kimliği sil
   mindcore whoami                       Giriş yapılan hesabı göster
+  mindcore use [local|cloud|<adres>]    Sunucuyu değiştir (yerel/bulut); değersiz: seçili olanı göster
   mindcore projects                     Erişebildiğin projeleri listele
   mindcore graph push [seçenekler]      Kod grafiğini ve kaynak kodu yükle
       --project <slug|id>               Proje (varsayılan: depo klasörü adı / origin)
@@ -137,6 +138,24 @@ async function whoami(ctx: Ctx) {
   }
 }
 
+/** Sunucu seçimi. Oturumlar sunucu başına saklanır; geçiş yaparken çıkış gerekmez. */
+function use(ctx: Ctx, target: string | undefined) {
+  if (!target) {
+    const signedIn = !!readCredentials(ctx.path).servers[ctx.url];
+    process.stdout.write(`Seçili sunucu: ${ctx.url}${signedIn ? "" : " (giriş yapılmadı)"}\n`);
+    return;
+  }
+  const url = serverAlias(target);
+  const file = { ...readCredentials(ctx.path), current: url };
+  writeCredentials(ctx.path, file);
+  process.stdout.write(`Seçili sunucu: ${url}\n`);
+  if (!file.servers[url]) process.stdout.write("Bu sunucuda oturum yok; giriş için: mindcore login\n");
+  const env = process.env.MINDCORE_URL;
+  if (env && resolveServerUrl(undefined, process.env, file) !== url) {
+    process.stderr.write(`Uyarı: MINDCORE_URL=${env} tanımlı ve bu seçimin önüne geçer; kaldırın ya da değiştirin.\n`);
+  }
+}
+
 async function projects(ctx: Ctx) {
   const list = await Session.load(ctx.url, ctx.path).listProjects();
   process.stdout.write(`${describeProjects(list)}\n`);
@@ -209,6 +228,9 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     case "whoami":
       await whoami(ctx);
+      return 0;
+    case "use":
+      use(ctx, sub);
       return 0;
     case "projects":
       await projects(ctx);

@@ -198,6 +198,38 @@ export function ConnectOptions() {
   );
 }
 
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** Yerel sunucu ile bulut arasında geçiş (docs/LOCAL.md). */
+function LocalServerSection() {
+  const isLocal = LOCAL_HOSTS.includes(window.location.hostname);
+  return (
+    <section className="card card-pad stack" aria-labelledby="local-server">
+      <h2 id="local-server" style={{ fontSize: "var(--step-1)" }}>
+        {isLocal ? "Yerel sunucudasınız" : "Kendi bilgisayarınızda çalıştırın"}
+      </h2>
+      {isLocal ? (
+        <p className="muted">
+          Kayıtlarınız bu bilgisayarda tutuluyor ve bulut hesabınızla eşitlenmiyor. Buluta dönmek için CLI'de aşağıdaki
+          komutu çalıştırın, araçlarınızı da bulut panelindeki “Araç bağla” sayfasından yeniden ekleyin.
+        </p>
+      ) : (
+        <>
+          <p className="muted">
+            MINDCORE'u bulut yerine bilgisayarınızda kullanabilir, istediğiniz an geri dönebilirsiniz. Node.js 22 ve
+            git yeterli. Yerel ve bulut kayıtları ayrıdır, aralarında taşınmaz.
+          </p>
+          <CodeBlock title="Terminal" code={"git clone https://github.com/FurkanTahaBademci/mindcore\ncd mindcore\nnpm install\nnpm run local"} />
+          <p className="muted">
+            Açılan yerel panelde “Araç bağla” sayfası araçlarınızı yerel adrese bağlar. CLI'yi yönlendirmek için:
+          </p>
+        </>
+      )}
+      <CodeBlock title="Terminal" code={isLocal ? "mindcore use cloud" : "mindcore use local\nmindcore login"} />
+    </section>
+  );
+}
+
 /** Bağlı uygulamalar. Uç henüz yayında değilse (404) bölüm gizlenir. */
 export function GrantsSection() {
   const toast = useToast();
@@ -315,6 +347,7 @@ export function Connect() {
       />
       <ConnectOptions />
       <GrantsSection />
+      <LocalServerSection />
       <section className="card card-pad stack" aria-labelledby="capture">
         <h2 id="capture" style={{ fontSize: "var(--step-1)" }}>
           Otomatik kaydetme
